@@ -35,9 +35,9 @@ describe('Bugfix regressions', () => {
         assert.match(main, /let _updateCheckPromise = null;/);
         assert.match(main, /startBackgroundUpdate\(win,\s*false,\s*\{\s*download:\s*false\s*\}\)/);
         assert.match(main, /ipcMain\.handle\('updater:download'/);
-        assert.match(main, /existsSync\(updatePath\)/);
-        assert.match(main, /spawn\('bash',\s*\['-c',\s*script,\s*'_',\s*String\(process\.pid\),\s*updatePath,\s*process\.execPath\]/);
         const applyBlock = main.slice(main.indexOf('async function applyUpdate()'), main.indexOf('const url = _updaterState.info?.releaseUrl'));
+        assert.match(applyBlock, /await applyAppImageUpdate\(update, appImagePath\)/);
+        assert.match(applyBlock, /await launchInstallerUpdate\(update\)/);
         assert.doesNotMatch(applyBlock, /app\.exit\(/);
         assert.doesNotMatch(applyBlock, /--no-lossless/);
         assert.match(applyBlock, /app\.quit\(\)/);

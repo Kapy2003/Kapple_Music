@@ -91,6 +91,7 @@ export function createEngineLifecycle({ prepare, spawn, onOutput = () => {}, onS
     let stopped = false;
     let restartTimer = null;
     let backoff = restartDelay;
+    let generation = 0; // counts spawns, so output can be told apart across restarts
     const quitting = () => stopped || isQuitting();
     const restart = (startedAt) => {
         if (quitting() || restartTimer) return;
@@ -111,6 +112,7 @@ export function createEngineLifecycle({ prepare, spawn, onOutput = () => {}, onS
                 if (quitting()) return;
                 const proc = spawn();
                 child = proc;
+                const gen = ++generation;
                 const startedAt = Date.now();
                 let finished = false;
                 const finish = (retry = true) => {
@@ -127,8 +129,8 @@ export function createEngineLifecycle({ prepare, spawn, onOutput = () => {}, onS
                     finish();
                 });
                 proc.once('spawn', () => log(`[Kapple Music] Engine started (pid ${proc.pid})`));
-                proc.stdout?.on('data', onOutput);
-                proc.stderr?.on('data', onStderr);
+                proc.stdout?.on('data', data => onOutput(data, gen));
+                proc.stderr?.on('data', data => onStderr(data, gen));
             } catch (error) { onError(error); }
         })().finally(() => { starting = null; });
         return starting;

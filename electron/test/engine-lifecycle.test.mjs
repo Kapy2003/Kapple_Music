@@ -205,3 +205,23 @@ test('reload restarts a running engine and is a no-op once stopped', async () =>
     await wait(30);
     assert.equal(children.length, 2, 'reload after stop must not start a new engine');
 });
+
+test('output callbacks receive the spawn generation, so restarts can be told apart', async () => {
+    const children = [];
+    const seen = [];
+    const lifecycle = createEngineLifecycle({
+        prepare: async () => {},
+        spawn: () => { const c = fakeChild(); children.push(c); return c; },
+        onOutput: (data, gen) => seen.push(['out', String(data), gen]),
+        onStderr: (data, gen) => seen.push(['err', String(data), gen]),
+        log: noop, restartDelay: 5,
+    });
+    await lifecycle.start();
+    children[0].stdout.emit('data', 'a');
+    lifecycle.reload();
+    await wait(30);
+    children[1].stderr.emit('data', 'b');
+    children[0].stdout.emit('data', 'late'); // trailing output of the old process keeps its generation
+    await lifecycle.stop();
+    assert.deepEqual(seen, [['out', 'a', 1], ['err', 'b', 2], ['out', 'late', 1]]);
+});

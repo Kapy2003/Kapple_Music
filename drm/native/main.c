@@ -2077,7 +2077,7 @@ void write_music_token(void) {
     if (!g_music_token || !g_music_token[0]) return;
     FILE *fp = fopen(strcat_b(args_info.base_dir_arg, "/MUSIC_TOKEN"), "w");
     if (!fp) { perror("[!] write_music_token: fopen"); return; }
-    DRM_DEBUG("[+] Music-Token: %.14s...\n", g_music_token);
+    DRM_DEBUG("[+] Music-Token saved (%zu bytes)\n", strlen(g_music_token));
     fprintf(fp, "%s", g_music_token);
     fclose(fp);
 }
@@ -2181,7 +2181,7 @@ int main(int argc, char *argv[]) {
             while (*s == ' ' || *s == '\n' || *s == '\r') s++;
             if (*s != '\0') {
                 g_music_token = strdup(s);
-                fprintf(stderr, "[!] using cached MUSIC_TOKEN (%.14s...)\n", g_music_token);
+                fprintf(stderr, "[!] using cached MUSIC_TOKEN\n");
             }
         }
         if (g_music_token == NULL) {

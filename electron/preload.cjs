@@ -159,6 +159,9 @@ if (IS_APPLE_MUSIC) {
     appVersion:        (() => {
         try { return ipcRenderer.sendSync('app:version') || ''; } catch (_) { return ''; }
     })(),
+    // Persistent diagnostics log (logger.mjs)
+    logsPath:          ()      => ipcRenderer.invoke('logs:path'),
+    openLogsDir:       ()      => ipcRenderer.invoke('logs:open-dir'),
     updaterCheck:      (force) => ipcRenderer.invoke('updater:check', force),
     updaterDownload:   ()      => ipcRenderer.invoke('updater:download'),
     updaterApply:      (url)   => ipcRenderer.invoke('updater:apply', url),

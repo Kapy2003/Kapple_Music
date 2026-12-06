@@ -33,6 +33,7 @@ import https from 'https';
 import { autoAuthenticate } from './drm-autoauth.mjs';
 import { cleanBlur, cleanGlassOpacity, sidebarOpacityControl, artNavAlpha } from './src/engine/sidebar-glass.js';
 import { checkAppUpdate, downloadAsset } from './updater.mjs';
+import { createLogSink, stateLogDir, teeConsole } from './logger.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -216,12 +217,17 @@ for (const scheme of ['kapple-music', 'kapple']) {
 // Single-instance lock: if a second instance opens (e.g. user clicked a link
 // while Kapple Music is already running), forward the URL to the existing instance.
 const _gotLock = app.requestSingleInstanceLock();
+// Persistent log (see logger.mjs). Only the primary instance writes it, so rotation never races.
+const LOG_DIR = process.platform === 'win32' ? path.join(CONFIG_DIR, 'logs') : stateLogDir();
+const logSink = createLogSink({ dir: LOG_DIR });
+const _logQuiet = _gotLock ? teeConsole(logSink) : (fn) => fn();
 if (!_gotLock) {
     // This is the second instance — it will exit immediately. The first instance
     // handles the URL via the second-instance event below.
     app.quit();
 }
 if (_gotLock) {
+    console.log(`[Kapple Music] ${app.getVersion()} starting (${process.platform}/${process.arch}, Electron ${process.versions.electron})`);
     // Housekeeping before Chromium opens its caches: remove what earlier versions left behind and keep
     // regenerable data inside its budget. Throttled to once a day; never fatal.
     try {
@@ -395,8 +401,8 @@ const engineLifecycle = createEngineLifecycle({
         });
     },
     killDelay: 3000, // allow normal VLC teardown before forced termination
-    onOutput: data => console.log('[engine]', data.toString().trimEnd()),
-    onStderr: data => console.error('[engine]', data.toString().trimEnd()),
+    onOutput: (data, gen) => { logSink.chunk('engine', data, gen); _logQuiet(() => console.log('[engine]', data.toString().trimEnd())); },
+    onStderr: (data, gen) => { logSink.chunk('engine', data, gen); _logQuiet(() => console.error('[engine]', data.toString().trimEnd())); },
     onError: error => {
         console.error('[Kapple Music] Engine startup failed:', error.message);
         if (!isQuitting) {
@@ -445,9 +451,10 @@ function ensureFairPlayLibs() {
     if (existsSync(lockFile)) args.push('--lock', lockFile);
     if (existsSync(stubsDir)) args.push('--stubs', stubsDir);
     const proc = spawn('sh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    proc.stderr.on('data', d => console.error('[Kapple Music] fairplay:', String(d).trim()));
+    proc.stderr.on('data', d => { logSink.chunk('fairplay', d); _logQuiet(() => console.error('[Kapple Music] fairplay:', String(d).trim())); });
     proc.on('error', e => console.error('[Kapple Music] FairPlay download could not start:', e.message));
     proc.on('close', code => {
+        logSink.flush();
         if (code !== 0) return console.error('[Kapple Music] FairPlay libraries unavailable; lossless stays off');
         console.log('[Kapple Music] FairPlay libraries ready; enabling lossless');
         if (_lastMprisStatus === 'Playing') _reloadEngineOnPause = true;
@@ -1829,6 +1836,11 @@ ipcMain.on('app:version', (event) => {
     event.returnValue = app.getVersion();
 });
 ipcMain.handle('app:version', () => app.getVersion());
+ipcMain.handle('logs:path', () => logSink.file);
+ipcMain.handle('logs:open-dir', async () => {
+    try { mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 }); } catch { }
+    return shell.openPath(LOG_DIR);
+});
 let _updaterState = {
     status: 'idle', // 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error' | 'dev-available'
     info: null,
@@ -3432,6 +3444,7 @@ app.on('before-quit', (e) => {
         await Promise.race([part.cookies.flushStore().catch(() => { }), new Promise(r => setTimeout(r, 3000))]);
         await stopEngine();
         if (tray) { tray.destroy(); tray = null; }
+        logSink.close();
         // Cleanup is complete: the web player's unload handlers must not be able to veto the quit
         // and leave a window open with a stopped engine.
         app.exit(0);

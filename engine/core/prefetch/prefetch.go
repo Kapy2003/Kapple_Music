@@ -543,6 +543,11 @@ func (s *Scheduler) Stats() Stats {
 // Submit enqueues a context payload for background cache warming.
 // Returns the job ID (202 Accepted semantics — work may not be done yet).
 func (s *Scheduler) Submit(payload ContextPayload) string {
+	return s.SubmitWithCredentials(payload, s.token(), s.mut())
+}
+
+// SubmitWithCredentials uses the account snapshot that supplied the tracks' storefronts.
+func (s *Scheduler) SubmitWithCredentials(payload ContextPayload, tok, mut string) string {
 	tracks := selectTracks(payload)
 	gen := s.generation.Add(1)
 
@@ -566,9 +571,6 @@ func (s *Scheduler) Submit(payload ContextPayload) string {
 	s.mu.Lock()
 	s.jobs[job.ID] = job
 	s.mu.Unlock()
-
-	tok := s.token()
-	mut := s.mut()
 
 	s.emit(Event{Kind: EventJobStarted, JobID: job.ID, Generation: gen, Total: len(tracks)})
 
@@ -787,6 +789,13 @@ func (s *Scheduler) worker() {
 func (s *Scheduler) warm(item *workItem) {
 	job := item.job
 
+	if item.track.Storefront == "" {
+		job.skipCancelled()
+		s.totalCancelled.Add(1)
+		s.checkJobDone(job)
+		return
+	}
+
 	// Fast-path: bail if already cancelled.
 	select {
 	case <-item.ctx.Done():
@@ -822,9 +831,6 @@ func (s *Scheduler) warm(item *workItem) {
 	defer s.activeWorkers.Add(-1)
 
 	sf := item.track.Storefront
-	if sf == "" {
-		sf = "us"
-	}
 
 	startedAt := time.Now()
 	var lastErr error

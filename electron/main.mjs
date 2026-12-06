@@ -309,7 +309,6 @@ function ensureEngineConfig() {
 
     if (!existsSync(cfgPath)) {
         const stub = [
-            'storefront: us',
             'media-user-token: ""',
             'authorization-token: ""',
             'decrypt-m3u8-port: 127.0.0.1:10020',

@@ -16,20 +16,22 @@ func (s *APIServer) handleExportCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Prefer request-level tokens (from browser renderer) over cached session.
+	mut, accountSF := s.accountSession()
 	if req.Token == "" {
 		req.Token = s.token()
 	}
 	if req.MUT == "" {
-		req.MUT = s.mediaUserToken()
+		req.MUT = mut
 	}
 	if req.Token == "" || req.MUT == "" {
 		http.Error(w, "not authenticated — provide token+mediaUserToken in request body or start playback first", http.StatusUnauthorized)
 		return
 	}
-	s.setToken(req.Token)
-	if req.Storefront == "" {
-		req.Storefront = s.storefront()
+	req.Storefront = resolveStorefront(req.Storefront, accountSF, "")
+	if !requireStorefront(w, req.Storefront) {
+		return
 	}
+	s.setToken(req.Token)
 	if req.Language == "" {
 		req.Language = s.lang(r)
 	}
@@ -66,7 +68,7 @@ func (s *APIServer) handleExportCancel(w http.ResponseWriter, r *http.Request) {
 
 func (s *APIServer) handleExportRetry(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	token, mut := s.token(), s.mediaUserToken()
+	token, mut := s.token(), s.musicUserToken()
 	if token == "" || mut == "" {
 		http.Error(w, "not authenticated — start playback first so the engine has current tokens", http.StatusUnauthorized)
 		return

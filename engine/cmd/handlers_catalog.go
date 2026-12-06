@@ -70,26 +70,23 @@ func (s *APIServer) handleCatalogArtist(w http.ResponseWriter, r *http.Request) 
 	io.Copy(w, resp.Body) //nolint:errcheck
 }
 
-// catalogIDRe matches Apple catalog/library IDs and storefront codes. These
+// catalogIDRe matches Apple catalog/library IDs. These
 // values are interpolated into amp-api URL paths, so anything else ("../",
 // "?", "#") is rejected rather than forwarded with the user's bearer token.
 // The first character may not be a dot, which also rejects the "." and ".." path segments.
 var catalogIDRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 
-// catalogParams resolves the storefront (query → session → "us") and validates
+// catalogParams resolves the storefront (query → account → configured default) and validates
 // both it and the {id} path value, writing a 400 when either is malformed.
 func (s *APIServer) catalogParams(w http.ResponseWriter, r *http.Request) (sf, id string, ok bool) {
 	id = r.PathValue("id")
-	sf = r.URL.Query().Get("sf")
-	if sf == "" {
-		sf = s.storefront()
+	if !catalogIDRe.MatchString(id) {
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return "", "", false
 	}
-	if sf == "" {
-		sf = "us"
-	}
-	if !catalogIDRe.MatchString(id) || !catalogIDRe.MatchString(sf) ||
-		id == "." || id == ".." || sf == "." || sf == ".." {
-		http.Error(w, "invalid id or storefront", http.StatusBadRequest)
+	_, accountSF := s.accountSession()
+	sf = resolveStorefront(r.URL.Query().Get("sf"), accountSF, s.catalogStorefront)
+	if !requireStorefront(w, sf) {
 		return "", "", false
 	}
 	return sf, id, true

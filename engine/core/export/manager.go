@@ -549,7 +549,8 @@ func (m *Manager) execute(item *workItem) {
 
 	sf := req.Storefront
 	if sf == "" {
-		sf = "us"
+		m.fail(job, fmt.Errorf("storefront unavailable"))
+		return
 	}
 	lang := req.Language
 	if lang == "" {
@@ -853,9 +854,6 @@ func (m *Manager) runPostProcess(ctx context.Context, req ExportRequest, job *Ex
 		}
 	}()
 	sf := req.Storefront
-	if sf == "" {
-		sf = "us"
-	}
 	lang := req.Language
 	if lang == "" {
 		lang = "en-US"

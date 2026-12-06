@@ -123,9 +123,10 @@ var lyricTypeRe = regexp.MustCompile(`^[A-Za-z-]{1,32}$`)
 
 func (s *APIServer) handleLyrics(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	sf := r.URL.Query().Get("sf")
-	if sf == "" {
-		sf = s.storefront()
+	mut, accountSF := s.accountSession()
+	sf := resolveStorefront(r.URL.Query().Get("sf"), accountSF, "")
+	if !requireStorefront(w, sf) {
+		return
 	}
 	format := r.URL.Query().Get("format")
 	if format == "" {
@@ -138,13 +139,12 @@ func (s *APIServer) handleLyrics(w http.ResponseWriter, r *http.Request) {
 	// These become amp-api path segments on a request carrying the user's
 	// media-user-token, so only plain single segments pass (the renderer uses
 	// "lyrics" and "syllable-lyrics").
-	if !catalogIDRe.MatchString(id) || !catalogIDRe.MatchString(sf) || !lyricTypeRe.MatchString(lrcType) {
-		http.Error(w, "invalid id, storefront or type", http.StatusBadRequest)
+	if !catalogIDRe.MatchString(id) || !lyricTypeRe.MatchString(lrcType) {
+		http.Error(w, "invalid id or type", http.StatusBadRequest)
 		return
 	}
 
 	tok := s.token()
-	mut := s.mediaUserToken()
 
 	lrc, err := lyrics.GetContext(r.Context(), sf, id, lrcType, s.lang(r), format, tok, mut)
 	if err != nil {

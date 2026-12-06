@@ -23,15 +23,16 @@ function parseContentUrl(url) {
     // /playlist/{slug}/{id} or /playlist/{id}
     // /library/playlists/{id}  → type: library-playlist
     const path = new URL(url, 'https://music.apple.com').pathname;
+    const storefront = path.match(/^\/([a-z]{2})\//)?.[1];
     let m;
     if ((m = path.match(/\/library\/playlists\/([^/?#]+)/))) {
         return { type: 'library-playlist', id: m[1] };
     }
     if ((m = path.match(/\/album\/(?:[^/]+\/)?([^/?#]+)/))) {
-        return { type: 'album', id: m[1] };
+        return { type: 'album', id: m[1], storefront };
     }
     if ((m = path.match(/\/playlist\/(?:[^/]+\/)?([^/?#]+)/))) {
-        return { type: 'playlist', id: m[1] };
+        return { type: 'playlist', id: m[1], storefront };
     }
     return null;
 }
@@ -96,7 +97,7 @@ class SmartCache {
 
     // ── Context emission ───────────────────────────────────────────────────────
 
-    async sendContext({ type, id, reason, slot, tracks, currentIndex, mk }) {
+    async sendContext({ type, id, reason, slot, tracks, currentIndex, storefront }) {
         const mine = this._seq[slot] = (this._seq[slot] ?? 0) + 1;
         // Cancel the previous job in THIS slot only.
         const prevJobId = this._jobs[slot];
@@ -107,7 +108,6 @@ class SmartCache {
 
         if (!tracks || tracks.length === 0) return;
 
-        const sf = mk?.storefrontId ?? 'us';
         // Window around the current track for huge queues; indices stay relative to the full queue.
         const start = tracks.length > MAX_CONTEXT_TRACKS
             ? Math.max(0, Math.min((currentIndex ?? 0) - 10, tracks.length - MAX_CONTEXT_TRACKS)) : 0;
@@ -123,7 +123,7 @@ class SmartCache {
                 const entry = this._counts[assetId] ?? {};
                 return {
                     assetId,
-                    storefront: sf,
+                    storefront,
                     metadata: {
                         albumTrackIndex: t?.attributes?.trackNumber ?? i,
                     },
@@ -144,7 +144,7 @@ class SmartCache {
                 headers: { 'Content-Type': 'application/json' },
                 body:    JSON.stringify(payload),
             });
-            if (resp.ok) {
+            if (resp.ok && resp.status !== 204) {
                 const { jobId } = await resp.json();
                 // A newer call for this slot started while this one was in flight: its tracks are the
                 // stale ones, so cancel the job instead of letting it overwrite the newer job id.
@@ -164,34 +164,32 @@ class SmartCache {
 
     // Called when user navigates to an album or editorial playlist page.
     // Fetches the track list from the engine catalog and sends album context.
-    async onAlbumOpen(id, mk) {
-        const sf = mk?.storefrontId ?? 'us';
+    async onAlbumOpen(id, storefront) {
         try {
-            const r = await fetch(`${ENGINE}/api/v1/catalog/albums/${encodeURIComponent(id)}?sf=${encodeURIComponent(sf)}`);
+            const r = await fetch(`${ENGINE}/api/v1/catalog/albums/${encodeURIComponent(id)}?sf=${encodeURIComponent(storefront ?? '')}`);
             if (!r.ok) return;
             const data = await r.json();
             const tracks = data?.data?.[0]?.relationships?.tracks?.data ?? data?.tracks ?? [];
             if (tracks.length === 0) return;
             await this.sendContext({
                 type: 'album', id, reason: 'album-open', slot: 'album',
-                tracks, currentIndex: -1, mk,
+                tracks, currentIndex: -1, storefront,
             });
         } catch (e) {
             console.warn('[Kapple Music Cache] onAlbumOpen:', e.message);
         }
     }
 
-    async onPlaylistOpen(id, mk) {
-        const sf = mk?.storefrontId ?? 'us';
+    async onPlaylistOpen(id, storefront) {
         try {
-            const r = await fetch(`${ENGINE}/api/v1/catalog/playlists/${encodeURIComponent(id)}?sf=${encodeURIComponent(sf)}`);
+            const r = await fetch(`${ENGINE}/api/v1/catalog/playlists/${encodeURIComponent(id)}?sf=${encodeURIComponent(storefront ?? '')}`);
             if (!r.ok) return;
             const data = await r.json();
             const tracks = data?.data?.[0]?.relationships?.tracks?.data ?? data?.tracks ?? [];
             if (tracks.length === 0) return;
             await this.sendContext({
                 type: 'playlist', id, reason: 'playlist-open', slot: 'playlist',
-                tracks, currentIndex: -1, mk,
+                tracks, currentIndex: -1, storefront,
             });
         } catch (e) {
             console.warn('[Kapple Music Cache] onPlaylistOpen:', e.message);
@@ -208,7 +206,7 @@ class SmartCache {
         if (items.length === 0) return;
         await this.sendContext({
             type: 'queue', id: null, reason: 'queue-change', slot: 'queue',
-            tracks: items, currentIndex: pos, mk,
+            tracks: items, currentIndex: pos,
         });
     }
 
@@ -240,7 +238,7 @@ class SmartCache {
         const tracks = ids.map(id => ({ id }));
         await this.sendContext({
             type: 'startup', id: null, reason: 'startup', slot: 'startup',
-            tracks, currentIndex: -1, mk,
+            tracks, currentIndex: -1,
         });
     }
 
@@ -256,15 +254,15 @@ class SmartCache {
             const parsed = parseContentUrl(url);
             if (!parsed) return;
             // pushState/replaceState fire constantly inside the SPA; act once per page, not per call.
-            const key = `${parsed.type}:${parsed.id}`;
+            const key = `${parsed.storefront ?? ''}:${parsed.type}:${parsed.id}`;
             if (key === this._lastNavKey) return;
             this._lastNavKey = key;
             const mk = getMk();
             if (!mk) return;
             if (parsed.type === 'album') {
-                this.onAlbumOpen(parsed.id, mk);
+                this.onAlbumOpen(parsed.id, parsed.storefront);
             } else if (parsed.type === 'playlist') {
-                this.onPlaylistOpen(parsed.id, mk);
+                this.onPlaylistOpen(parsed.id, parsed.storefront);
             }
             // library-playlist: skip eager prefetch, rely on queue lookahead only.
         };

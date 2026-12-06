@@ -28,7 +28,7 @@ func fakeApple(t *testing.T, status int, body string, gotHeaders *http.Header, g
 func newRecServer() *APIServer {
 	s := &APIServer{}
 	s.setToken("dev-token")
-	s.setMusicUserToken("user-token")
+	s.setWebSession("user-token", "")
 	return s
 }
 

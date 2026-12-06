@@ -119,16 +119,23 @@ func (s *APIServer) handleLibraryAlbumTracks(w http.ResponseWriter, r *http.Requ
 func (s *APIServer) handleLibraryToken(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10) // 16 KB: two JWT-sized tokens
 	var body struct {
-		MusicUserToken string `json:"musicUserToken"`
-		DeveloperToken string `json:"developerToken"`
+		MusicUserToken *string `json:"musicUserToken"`
+		DeveloperToken string  `json:"developerToken"`
+		Storefront     string  `json:"storefront"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	s.setMusicUserToken(body.MusicUserToken)
+	if body.Storefront != "" && !countryStorefrontRe.MatchString(body.Storefront) {
+		http.Error(w, "invalid storefront", http.StatusBadRequest)
+		return
+	}
 	if body.DeveloperToken != "" {
 		s.setToken(body.DeveloperToken)
+	}
+	if body.MusicUserToken != nil {
+		s.setWebSession(*body.MusicUserToken, strings.ToLower(body.Storefront))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

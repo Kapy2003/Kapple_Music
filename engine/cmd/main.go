@@ -26,13 +26,7 @@ func loadConfig() error {
 	if err != nil {
 		return err
 	}
-	if err = yaml.Unmarshal(data, &Config); err != nil {
-		return err
-	}
-	if len(Config.Storefront) != 2 {
-		Config.Storefront = "us"
-	}
-	return nil
+	return yaml.Unmarshal(data, &Config)
 }
 
 func main() {
@@ -51,7 +45,6 @@ func main() {
 
 	if err := loadConfig(); err != nil {
 		log.Printf("load config failed (%v); using defaults", err)
-		Config.Storefront = "us"
 		Config.Language = "en-US"
 		Config.AlacSaveFolder = "AM-DL downloads"
 		Config.AacSaveFolder = "AM-DL-AAC downloads"
@@ -90,9 +83,10 @@ func main() {
 	aacstream.WarmCache()
 	if apiPort > 0 {
 		srv := NewAPIServer(apiPort, ServerConfig{
-			DRMBinaryPath:   Config.DRMBinaryPath,
-			DRMBaseDir:      Config.DRMBaseDir,
-			ExportFloorKbps: Config.ExportThrottleFloorKbps,
+			DRMBinaryPath:     Config.DRMBinaryPath,
+			DRMBaseDir:        Config.DRMBaseDir,
+			CatalogStorefront: Config.CatalogStorefront,
+			ExportFloorKbps:   Config.ExportThrottleFloorKbps,
 		})
 		if err := srv.Start(); err != nil {
 			slog.Error("API server failed to start", "err", err)

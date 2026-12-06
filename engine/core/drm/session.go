@@ -230,7 +230,7 @@ func (s *SessionManager) TwoFAFilePath() string {
 
 // ReadStorefrontID reads {BaseDir}/STOREFRONT_ID.
 func (s *SessionManager) ReadStorefrontID() string {
-	if sf := readFile(filepath.Join(s.baseDir, "STOREFRONT_ID")); sf != "" {
+	if sf := s.readNativeStorefront(); sf != "" {
 		return sf
 	}
 	_, sf := s.web()
@@ -239,13 +239,12 @@ func (s *SessionManager) ReadStorefrontID() string {
 
 // NormalizeStorefrontID strips the platform/content-class suffix that the
 // wrapper appends to the raw STOREFRONT_ID file. The wrapper writes values
-// like "143467-2,31" (numeric ID + content-class suffix); the MusicKit
-// catalog API expects only the bare numeric ID ("143467").
+// like "143467-2,31" (numeric ID + content-class suffix).
 //
 // The format observed at runtime is "<id>-<platform>,<class>". We split on
 // the first "-" and discard everything after it. If the value contains no
 // "-", it is returned unchanged (already normalized, or an ISO 2-letter code
-// like "us" set via config.yaml).
+// like "us").
 func NormalizeStorefrontID(sf string) string {
 	if i := strings.IndexByte(sf, '-'); i >= 0 {
 		return sf[:i]
@@ -259,11 +258,24 @@ func NormalizeStorefrontID(sf string) string {
 // refresh the token during the engine's lifetime, so callers must not
 // assume the value is immutable or cache it.
 func (s *SessionManager) ReadMusicToken() string {
-	if t := readFile(filepath.Join(s.baseDir, "MUSIC_TOKEN")); t != "" {
+	if t := s.readNativeMusicToken(); t != "" {
 		return t
 	}
 	t, _ := s.web()
 	return t
+}
+
+// NativeSessionTokens reads the native account files without consulting the web session.
+func (s *SessionManager) NativeSessionTokens() (mut, storefront string) {
+	return s.readNativeMusicToken(), s.readNativeStorefront()
+}
+
+func (s *SessionManager) readNativeMusicToken() string {
+	return readFile(filepath.Join(s.baseDir, "MUSIC_TOKEN"))
+}
+
+func (s *SessionManager) readNativeStorefront() string {
+	return readFile(filepath.Join(s.baseDir, "STOREFRONT_ID"))
 }
 
 // readFile returns the file's content without surrounding whitespace: these

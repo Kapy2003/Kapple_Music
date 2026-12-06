@@ -183,7 +183,7 @@ gtk-update-icon-cache -f -t "$(dirname "$(dirname "$ICON_DIR")")" 2>/dev/null ||
 
 # Install desktop entry
 # StartupWMClass matches the Chromium window class so GNOME/KDE pin to this entry.
-# MimeType registers all Apple Music link schemes + our own kapple-music://.
+# Apple Music link schemes are enabled by the user in Settings → Links.
 cat > "$DESKTOP_DIR/kapple-music.desktop" <<EOF
 [Desktop Entry]
 Name=Kapple Music
@@ -194,7 +194,7 @@ Icon=kapple-music
 Type=Application
 Categories=AudioVideo;Audio;Player;
 StartupWMClass=Kapple Music
-MimeType=x-scheme-handler/kapple-music;x-scheme-handler/kapple;x-scheme-handler/music;x-scheme-handler/musics;x-scheme-handler/itms;x-scheme-handler/itmss;x-scheme-handler/itunes;x-scheme-handler/itals;x-scheme-handler/italss;x-scheme-handler/itvls;x-scheme-handler/itvlss;x-scheme-handler/itsradio;x-scheme-handler/itunesradio;x-scheme-handler/daap;x-scheme-handler/itpc;x-scheme-handler/ame;
+MimeType=x-scheme-handler/kapple-music;x-scheme-handler/kapple;
 Terminal=false
 Keywords=music;apple;player;streaming;audio;
 EOF

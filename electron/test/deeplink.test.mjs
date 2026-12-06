@@ -2,7 +2,7 @@
 //   node --test electron/test/deeplink.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseLink, isLinkArg, APPLE_SCHEMES, SCHEME_GROUPS } from '../deeplink.mjs';
@@ -233,11 +233,13 @@ test('linuxDesktopId returns standard desktop file name', () => {
 
 test('addSchemeAssociations puts Kapple Music first, keeps others, and is idempotent', () => {
     const text = '[Default Applications]\nx-scheme-handler/https=firefox.desktop\nx-scheme-handler/itms=other.desktop;\n[Added Associations]\nfoo/bar=x.desktop;\n';
-    const once = addSchemeAssociations(text, 'kapple-music.desktop', ['music', 'itms']);
+    const removed = '[Removed Associations]\nx-scheme-handler/itms=kapple-music.desktop;blocked.desktop;\n';
+    const once = addSchemeAssociations(text + removed, 'kapple-music.desktop', ['music', 'itms']);
     assert.ok(once.includes('x-scheme-handler/music=kapple-music.desktop;'));
     assert.ok(once.includes('x-scheme-handler/itms=kapple-music.desktop;other.desktop;'));
     assert.ok(once.includes('x-scheme-handler/https=firefox.desktop'));
     assert.ok(once.includes('foo/bar=x.desktop;'));
+    assert.ok(once.includes('[Removed Associations]\nx-scheme-handler/itms=blocked.desktop;'));
     assert.ok(once.indexOf('x-scheme-handler/music') < once.indexOf('[Added Associations]'), 'new entry stays in the defaults section');
     assert.equal(addSchemeAssociations(once, 'kapple-music.desktop', ['music', 'itms']), once);
     assert.equal(defaultHandler(once, 'music'), 'kapple-music.desktop');
@@ -250,27 +252,30 @@ test('addSchemeAssociations puts Kapple Music first, keeps others, and is idempo
     assert.equal(defaultHandler(back, 'music'), '');
 });
 
-test('addSchemeAssociations creates the file content and the section from nothing', () => {
+test('addSchemeAssociations creates missing sections', () => {
     const out = addSchemeAssociations('', 'kapple-music.desktop', ['music']);
-    assert.equal(out, '[Default Applications]\nx-scheme-handler/music=kapple-music.desktop;\n');
+    assert.equal(out, '[Default Applications]\nx-scheme-handler/music=kapple-music.desktop;\n\n[Added Associations]\nx-scheme-handler/music=kapple-music.desktop;\n');
     assert.equal(addSchemeAssociations('[Added Associations]\na/b=c.desktop;\n', 'kapple-music.desktop', ['music']),
-        '[Added Associations]\na/b=c.desktop;\n\n[Default Applications]\nx-scheme-handler/music=kapple-music.desktop;\n');
+        '[Added Associations]\na/b=c.desktop;\nx-scheme-handler/music=kapple-music.desktop;\n\n[Default Applications]\nx-scheme-handler/music=kapple-music.desktop;\n');
 });
 
-test('on Linux the full enable/disable cycle writes and then cleans mimeapps.list', () => {
+test('on Linux the enable/disable cycle adds and removes defaults and associations', (t) => {
     const home = mkdtempSync(path.join(tmpdir(), 'kapple-cycle-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
     const f = path.join(home, '.config', 'mimeapps.list');
     mkdirSync(path.dirname(f), { recursive: true });
-    writeFileSync(f, '[Default Applications]\nx-scheme-handler/music=other.desktop;\n');
+    const before = '[Default Applications]\nx-scheme-handler/music=other.desktop;\n[Added Associations]\nx-scheme-handler/music=other.desktop;\n';
+    writeFileSync(f, before);
     const st = prefsStore();
     const m = createLinkSchemeManager({ app: fakeApp(), loadPrefs: st.load, savePrefs: st.save, plat: 'linux', env: {}, home });
     let l = m.set('music', true);
     assert.equal(l.find(s => s.scheme === 'music').active, true);
-    assert.equal(defaultHandler(readFileSync(f, 'utf8'), 'music'), 'kapple-music.desktop');
-    assert.ok(readFileSync(f, 'utf8').includes('other.desktop'), 'the previous handler is kept as a fallback');
+    const enabled = readFileSync(f, 'utf8');
+    assert.equal(defaultHandler(enabled, 'music'), 'kapple-music.desktop');
+    assert.equal(enabled, before.replaceAll('=other.desktop;', '=kapple-music.desktop;other.desktop;'));
     l = m.set('music', false);
     assert.equal(l.find(s => s.scheme === 'music').active, false);
-    assert.equal(defaultHandler(readFileSync(f, 'utf8'), 'music'), 'other.desktop');
+    assert.equal(readFileSync(f, 'utf8'), before);
     // a fresh manager restores the saved state at startup
     m.set('itms', true);
     const m2 = createLinkSchemeManager({ app: fakeApp(), loadPrefs: st.load, savePrefs: st.save, plat: 'linux', env: {}, home });

@@ -87,7 +87,7 @@ func TestWorkQueueCloseWakesBlockedPop(t *testing.T) {
 	}
 }
 
-// A burst of expired or mismatched claims must not turn into a burst of re-opens, and a
+// A burst of expired claims must not turn into a burst of re-opens, and a
 // stalled upstream must not pin a re-warm forever.
 func TestRewarmIsBoundedAndCancellable(t *testing.T) {
 	s, prov := newBlockingScheduler(1)
@@ -97,7 +97,7 @@ func TestRewarmIsBoundedAndCancellable(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.rewarm(preWarmedEntry{req: playback.OpenRequest{AssetID: "X", Storefront: "us"}})
+			s.rewarm(prewarmKey{assetID: "X", storefront: "us"})
 		}()
 	}
 	time.Sleep(200 * time.Millisecond)

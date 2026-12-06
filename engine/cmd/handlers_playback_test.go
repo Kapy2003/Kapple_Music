@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,11 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"engine/core/media"
 	"engine/core/pipeline"
 	"engine/core/playback"
+	"engine/core/prefetch"
 )
 
 // The session-open circuit breaker fails EVERY subsequent open (songs included)
@@ -172,6 +176,84 @@ func (p mvAudioTestProvider) Open(context.Context, media.OpenRequest) (*media.Se
 type mvAudioTestSource func(io.Writer) error
 
 func (f mvAudioTestSource) Stream(_ context.Context, w io.Writer) error { return f(w) }
+
+func TestClaimedPreWarmedSessionSurvivesCancellation(t *testing.T) {
+	pm := playback.NewWithProvider(mvAudioTestProvider{stream: func(w io.Writer) error {
+		_, err := io.WriteString(w, "audio")
+		return err
+	}})
+	s := &APIServer{pm: pm, events: newEventBus(newEpochManager()), openCB: newCircuitBreaker(3, time.Minute)}
+	jobDone := make(chan string, 2)
+	credentials := func() string { return "test-token" }
+	s.scheduler = prefetch.NewScheduler(pm, credentials, credentials, func(ev prefetch.Event) {
+		if ev.Kind == prefetch.EventJobDone {
+			jobDone <- ev.JobID
+		}
+	}, 1)
+	defer s.scheduler.Stop()
+	waitJob := func(id string) {
+		select {
+		case got := <-jobDone:
+			if got != id {
+				t.Fatalf("completed job = %s, want %s", got, id)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("warm job did not complete")
+		}
+	}
+
+	payload := prefetch.ContextPayload{Tracks: []prefetch.TrackItem{{AssetID: "song", Storefront: "us"}}}
+	waitJob(s.scheduler.Submit(payload))
+	published := make(chan string, 1)
+	resume := make(chan struct{})
+	resumeWorker := sync.OnceFunc(func() { close(resume) })
+	defer resumeWorker()
+	// Replacing the first warm session releases it after publishing the second.
+	pm.SetReleaseHook(func(id string) {
+		published <- id
+		<-resume
+	})
+	jobID := s.scheduler.Submit(payload)
+	var replacedID string
+	select {
+	case replacedID = <-published:
+	case <-time.After(5 * time.Second):
+		t.Fatal("replacement warm session was never published")
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/playback", strings.NewReader(
+		`{"assetId":"song","storefront":"us","token":"test-token","mediaUserToken":"test-token"}`))
+	w := httptest.NewRecorder()
+	s.handleCreatePlayback(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create playback = %d, want 201; body=%q", w.Code, w.Body.String())
+	}
+	var sess playback.Session
+	if err := json.Unmarshal(w.Body.Bytes(), &sess); err != nil {
+		t.Fatal(err)
+	}
+	if sess.ID == "" || sess.ID == replacedID || s.scheduler.PrewarmCount() != 0 {
+		t.Fatalf("playback did not claim the replacement session: id=%q", sess.ID)
+	}
+	defer func() {
+		resumeWorker()
+		pm.SetReleaseHook(nil)
+		pm.Release(sess.ID)
+	}()
+	if !s.scheduler.Cancel(jobID) {
+		t.Fatal("warm job was not cancellable")
+	}
+	resumeWorker()
+	waitJob(jobID)
+
+	r = httptest.NewRequest(http.MethodGet, sess.Streams.Audio, nil)
+	r.SetPathValue("id", sess.ID)
+	w = httptest.NewRecorder()
+	s.handlePlaybackAudio(w, r)
+	if w.Code != http.StatusOK || w.Body.String() != "audio" {
+		t.Fatalf("claimed session audio = %d, %q; want 200, audio", w.Code, w.Body.String())
+	}
+}
 
 func TestMVAudioStreamDefersHeadersUntilFirstByte(t *testing.T) {
 	streamErr := errors.New("upstream failed")

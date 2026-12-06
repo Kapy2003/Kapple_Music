@@ -150,14 +150,11 @@ func (s *APIServer) handleCreatePlayback(w http.ResponseWriter, r *http.Request)
 		sf = s.storefront()
 	}
 
-	// Use a pre-warmed session if the prefetch scheduler already opened one
-	// for this asset at the matching quality tier. This skips the webplayback
-	// API round-trip (~1–3 s) and lets playback start immediately. Lossless
-	// and AAC sessions are tracked separately — the scheduler now pre-warms
-	// at whichever quality the renderer reported via ContextPayload.Lossless.
+	// Prefetch opens AAC or standard lossless audio. Reuse a session only
+	// when the asset, storefront and quality tier match this request.
 	var sess *playback.Session
-	if !req.Capabilities.Atmos && !req.Capabilities.Video {
-		if sessionID, ok := s.scheduler.TakePreWarmed(req.AssetID, req.Capabilities.Lossless); ok {
+	if !req.Capabilities.Atmos && !req.Capabilities.Video && !(req.Capabilities.Lossless && req.Capabilities.HiRes) {
+		if sessionID, ok := s.scheduler.TakePreWarmed(req.AssetID, sf, req.Capabilities.Lossless); ok {
 			if preOpened, found := s.pm.GetSession(sessionID); found {
 				sess = preOpened
 			}

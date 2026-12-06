@@ -31,6 +31,7 @@ import { avSyncAction } from './engine/av-sync.js';
 import { actualDurationSec, lengthDiffers, lengthAfterOverrun } from './engine/track-end.js';
 import { createAccountSheet } from './engine/account-sheet.js';
 import { signOutFlow } from './engine/sign-out.js';
+import { DEFAULT_ATMOS_ENABLED, resolveAtmosEnabled, buildPlaybackCapabilities } from './engine/capabilities.js';
 
 // Apple Account sheet (FairPlay sign-in + verification code), shared by the SSE
 // handler and Settings. The engine runs Apple's sign-in and asks for the code
@@ -760,7 +761,7 @@ let _prevSb           = null;
 let _engineCaps       = { lossless: false, atmos: false };
 let _streamingQuality  = 'lossless'; // 'high-quality' | 'lossless' | 'hi-res-lossless'
 let _downloadsQuality  = 'lossless'; // same options, applied to export requests
-let _atmosEnabled     = true;        // preferred when _engineCaps.atmos is true
+let _atmosEnabled     = DEFAULT_ATMOS_ENABLED; // opt-in: Atmos is lossy E-AC-3 surround and overrides Lossless/Hi-Res
 let _losslessWaitDone = false;  // true after waitForLossless has timed out once — skip future waits
 let _snapshotEventId  = -1;     // SSE meta.id of the last engine.snapshot — drm events older than this are stale replays
 
@@ -4150,15 +4151,19 @@ async function _hoverPrewarmById(adamId, isVideo = false) {
     _hoverInflight.add(adamId);
     try {
         const sf = mk.storefrontId ?? 'us';
-        const lossless = !isVideo && _engineCaps.lossless && _streamingQuality !== 'high-quality';
-        const atmos = !isVideo && _atmosEnabled && Boolean(_engineCaps.atmos);
+        const capabilities = buildPlaybackCapabilities({
+            engineCaps: _engineCaps,
+            streamingQuality: _streamingQuality,
+            atmosEnabled: _atmosEnabled,
+            isVideo,
+        });
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 assetId:    adamId,
                 storefront: sf,
-                capabilities: { lossless, hiRes: lossless && _streamingQuality === 'hi-res-lossless', atmos, video: isVideo },
+                capabilities,
                 ...(isVideo ? { mvMaxHeight: _mvMaxHeight } : {}),
                 token:          mk.developerToken ?? '',
                 mediaUserToken: getMUT(),
@@ -4247,14 +4252,19 @@ async function _prewarmNextAlac() {
 
     try {
         const sf = mk.storefrontId ?? 'us';
-        const atmos = _atmosEnabled && Boolean(_engineCaps.atmos);
+        const capabilities = buildPlaybackCapabilities({
+            engineCaps: _engineCaps,
+            streamingQuality: _streamingQuality,
+            atmosEnabled: _atmosEnabled,
+            isVideo: false,
+        });
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 assetId:    nextAdamId,
                 storefront: sf,
-                capabilities: { lossless: true, hiRes: _streamingQuality === 'hi-res-lossless', atmos, video: false },
+                capabilities,
                 token:          mk.developerToken ?? '',
                 mediaUserToken: getMUT(),
             }),
@@ -4528,12 +4538,12 @@ async function _resolveSession(item, adamId, sf, mk) {
         body: JSON.stringify({
             assetId:    adamId,
             storefront: sf,
-            capabilities: {
-                lossless: losslessWanted,
-                hiRes:    losslessWanted && _streamingQuality === 'hi-res-lossless',
-                atmos:    !isVideo && _atmosEnabled && Boolean(_engineCaps.atmos),
-                video:    isVideo,
-            },
+            capabilities: buildPlaybackCapabilities({
+                engineCaps: _engineCaps,
+                streamingQuality: _streamingQuality,
+                atmosEnabled: _atmosEnabled,
+                isVideo,
+            }),
             mvMaxHeight:    _mvMaxHeight,
             token:          mk.developerToken ?? '',
             mediaUserToken: getMUT(),
@@ -4976,14 +4986,19 @@ async function _triggerDirectPlay(adamId, mk) {
     // We close it below, just before _setupMSEPath takes over the audio element.
 
     try {
-        const losslessWanted = _engineCaps.lossless && _streamingQuality !== 'high-quality';
+        const capabilities = buildPlaybackCapabilities({
+            engineCaps: _engineCaps,
+            streamingQuality: _streamingQuality,
+            atmosEnabled: _atmosEnabled,
+            isVideo: false,
+        });
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 assetId:    adamId,
                 storefront: sf,
-                capabilities: { lossless: losslessWanted, hiRes: losslessWanted && _streamingQuality === 'hi-res-lossless', atmos: _atmosEnabled && Boolean(_engineCaps.atmos), video: false },
+                capabilities,
                 mvMaxHeight: _mvMaxHeight,
                 token:          mk.developerToken ?? '',
                 mediaUserToken: getMUT(),
@@ -6587,7 +6602,7 @@ async function setup() {
         // lossless-enabled=false overrides streaming-quality → force AAC regardless.
         if (p['lossless-enabled'] === false) _streamingQuality = 'high-quality';
         if (p['downloads-quality']) _downloadsQuality  = p['downloads-quality'];
-        if (p['atmos-enabled'] !== undefined) _atmosEnabled = (p['atmos-enabled'] === true || p['atmos-enabled'] === 'true');
+        if (p['atmos-enabled'] !== undefined) _atmosEnabled = resolveAtmosEnabled(p);
         window._kappleLossless = _engineCaps.lossless && _streamingQuality !== 'high-quality';
 
         const body = {};
@@ -9058,7 +9073,12 @@ window.kappleStartSession = async function (adamId, sf) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             assetId: adamId, storefront,
-            capabilities: { lossless: losslessWanted, atmos: false, video: false },
+            capabilities: buildPlaybackCapabilities({
+                engineCaps: _engineCaps,
+                streamingQuality: _streamingQuality,
+                atmosEnabled: false,
+                isVideo: false,
+            }),
             token: mk.developerToken ?? '',
             mediaUserToken: getMUT(),
         }),
@@ -10262,7 +10282,7 @@ window.kappleGetQueueInfo = function () {
             false));
         aqBody.appendChild(sqRow);
 
-        const atmosOn = _atmosEnabled && Boolean(_engineCaps.atmos);
+        const atmosOn = (prefs['atmos-enabled'] !== undefined ? resolveAtmosEnabled(prefs) : _atmosEnabled) && Boolean(_engineCaps.atmos);
         const atmosToggle = _kappleIOSToggle(atmosOn, v => {
             _atmosEnabled = v;
             window.kappleBridge?.setTweak('atmos-enabled', v);
@@ -10272,7 +10292,7 @@ window.kappleGetQueueInfo = function () {
             atmosToggle.style.pointerEvents = 'none';
         }
         aqBody.appendChild(makeRow('Dolby Atmos', atmosToggle,
-            'Play Dolby Atmos spatial audio when available', false));
+            'Stream lossy Dolby Atmos (E-AC-3) instead of Lossless/Hi-Res when available; requires a multichannel or spatial audio output', false));
 
         return { wrap, onLosslessChange: fn => { _onLosslessChange = fn; } };
     }
@@ -11678,7 +11698,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
             Language:         navigator.language || 'en-US',
             Capabilities: {
                 Lossless:        isLossless,
-                Atmos:           _atmosEnabled && Boolean(_engineCaps.atmos),
+                Atmos:           info.type !== 'video' && isLossless && _atmosEnabled && Boolean(_engineCaps.atmos),
                 Video:           info.type === 'video',
                 Playlist:        info.type === 'playlist',
                 LibraryPlaylist: !!(info.isLibrary),

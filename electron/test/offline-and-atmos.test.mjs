@@ -54,10 +54,11 @@ test('main.mjs allows downloads:list from offline.html only', () => {
     assert.equal(ctx.f(ev(mainWc, 'file:///app/offline.html'), 'store:write'), false);
 });
 
-test('engine-playback.js wires Dolby Atmos capabilities to session requests', () => {
-    assert.match(pbSrc, /let _atmosEnabled\s*=\s*true/);
-    assert.match(pbSrc, /atmos:\s*!isVideo && _atmosEnabled && Boolean\(_engineCaps\.atmos\)/);
-    assert.match(pbSrc, /atmos:\s*_atmosEnabled && Boolean\(_engineCaps\.atmos\)/);
+test('engine-playback.js keeps Dolby Atmos opt-in and wires capabilities to session requests', () => {
+    assert.match(pbSrc, /let _atmosEnabled\s*=\s*DEFAULT_ATMOS_ENABLED/);
+    assert.match(pbSrc, /if \(p\['atmos-enabled'\] !== undefined\) _atmosEnabled = resolveAtmosEnabled\(p\)/);
+    assert.match(pbSrc, /buildPlaybackCapabilities\(/);
+    assert.match(pbSrc, /lossy Dolby Atmos[\s\S]*?multichannel or spatial audio output/i);
 });
 
 test('vision-glass.js hides floating navigation in fullscreen and modal modes', () => {

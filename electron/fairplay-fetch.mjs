@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, copyFileSync, renameSync, rmSync, 
 // sources pinned in fairplay-libs.lock, refusing any file whose SHA-256 does not match, then installs our stubs.
 
 const MAX_BYTES = 64 * 1024 * 1024; // the largest library is ~14 MiB
-const STUBS = ['libandroid.so', 'libOpenSLES.so', 'libdl.so'];
+export const STUBS = ['libandroid.so', 'libOpenSLES.so', 'libdl.so'];
 
 export function parseLock(text) {
     const sources = [];

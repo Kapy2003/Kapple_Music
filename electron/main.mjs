@@ -31,6 +31,7 @@ import { runCleanupThrottled, cleanupCache } from './config-cleanup.mjs';
 import { gnomeWallpaperPath } from './wallpaper.mjs';
 import https from 'https';
 import { autoAuthenticate } from './drm-autoauth.mjs';
+import { checkFairPlayLibs, createFairPlaySetup } from './fairplay-setup.mjs';
 import { cleanBlur, cleanGlassOpacity, sidebarOpacityControl, artNavAlpha } from './src/engine/sidebar-glass.js';
 import { checkAppUpdate, downloadAsset } from './updater.mjs';
 
@@ -417,7 +418,6 @@ function stopEngine() { return engineLifecycle.stop(); }
 // The engine only loads them at startup, so it is reloaded once they arrive — right away
 // when nothing is playing, otherwise at the next pause so playback is never cut.
 const FAIRPLAY_LIB64 = path.join(CONFIG_DIR, 'drm', 'rootfs', 'system', 'lib64');
-const FAIRPLAY_REQUIRED = ['libandroidappmusic.so', 'libCoreFP.so', 'libstoreservicescore.so', 'libandroid.so', 'libdl.so'];
 let _reloadEngineOnPause = false;
 function reloadEngineForFairPlay() {
     engineLifecycle.reload();
@@ -425,16 +425,15 @@ function reloadEngineForFairPlay() {
         setTimeout(() => { void runAutoAuth(); }, 3500);
     }
 }
-function ensureFairPlayLibs() {
-    if (!IS_LINUX) return;
-    if (FAIRPLAY_REQUIRED.every(f => existsSync(path.join(FAIRPLAY_LIB64, f)))) return;
+const FAIRPLAY_LOCK = app.isPackaged
+    ? path.join(process.resourcesPath, 'fairplay-libs.lock')
+    : path.join(__dirname, '..', 'drm', 'fairplay-libs.lock');
+// Resolves the script's exit code; rejects when it cannot be started.
+function runFairPlayFetch() {
     const script = app.isPackaged
         ? path.join(process.resourcesPath, 'fetch-fairplay-libs.sh')
         : path.join(__dirname, '..', 'scripts', 'fetch-fairplay-libs.sh');
-    if (!existsSync(script)) return;
-    const lockFile = app.isPackaged
-        ? path.join(process.resourcesPath, 'fairplay-libs.lock')
-        : path.join(__dirname, '..', 'drm', 'fairplay-libs.lock');
+    if (!existsSync(script)) return Promise.reject(new Error('the download script is missing'));
     const stubsDir = app.isPackaged
         ? path.join(process.resourcesPath, 'android-stubs')
         : (existsSync(path.join(__dirname, '..', 'drm', 'stubs', 'out'))
@@ -442,17 +441,31 @@ function ensureFairPlayLibs() {
             : path.join(__dirname, '..', 'drm', 'android-stubs'));
     console.log('[Kapple Music] Downloading the FairPlay libraries for lossless playback...');
     const args = [script, '--dest', FAIRPLAY_LIB64, '--quiet'];
-    if (existsSync(lockFile)) args.push('--lock', lockFile);
+    if (existsSync(FAIRPLAY_LOCK)) args.push('--lock', FAIRPLAY_LOCK);
     if (existsSync(stubsDir)) args.push('--stubs', stubsDir);
-    const proc = spawn('sh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    proc.stderr.on('data', d => console.error('[Kapple Music] fairplay:', String(d).trim()));
-    proc.on('error', e => console.error('[Kapple Music] FairPlay download could not start:', e.message));
-    proc.on('close', code => {
-        if (code !== 0) return console.error('[Kapple Music] FairPlay libraries unavailable; lossless stays off');
+    return new Promise((resolve, reject) => {
+        const proc = spawn('sh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        proc.stderr.on('data', d => console.error('[Kapple Music] fairplay:', String(d).trim()));
+        proc.on('error', e => reject(new Error(`the download could not start: ${e.message}`)));
+        proc.on('close', code => resolve(code));
+    });
+}
+// Settings reads this state (fairplay:setup-status) and retries through fairplay:setup-retry.
+const fairPlaySetup = createFairPlaySetup({
+    check: () => checkFairPlayLibs({ lockPath: FAIRPLAY_LOCK, dir: FAIRPLAY_LIB64 }),
+    runFetch: runFairPlayFetch,
+    onReady: () => {
         console.log('[Kapple Music] FairPlay libraries ready; enabling lossless');
         if (_lastMprisStatus === 'Playing') _reloadEngineOnPause = true;
         else reloadEngineForFairPlay();
-    });
+    },
+    onChange: st => {
+        if (st.status === 'failed') console.error(`[Kapple Music] FairPlay libraries unavailable (${st.error}: ${st.failed.join(', ')}); lossless stays off`);
+    },
+});
+function ensureFairPlayLibs() {
+    if (!IS_LINUX) return Promise.resolve({ status: 'unsupported', failed: [], error: null });
+    return fairPlaySetup.ensure();
 }
 
 // ── Compositor / blur detection ───────────────────────────────────────────────
@@ -2715,6 +2728,12 @@ ipcMain.handle('drm:saved-email', async () => {
     return store.drm_verified && typeof store.drm_email === 'string' ? store.drm_email : '';
 });
 
+// FairPlay library setup for Settings: { status, failed, error } (fairplay-setup.mjs). Retry re-runs the
+// download (or joins the one in progress) and resolves with the outcome.
+ipcMain.handle('fairplay:setup-status', () =>
+    IS_LINUX ? fairPlaySetup.status() : { status: 'unsupported', failed: [], error: null });
+ipcMain.handle('fairplay:setup-retry', () => ensureFairPlayLibs());
+
 // Sign-out ({ reload: true }, the default) or an abandoned sign-in ({ reload: false }).
 // backstop ('account' | 'device') is passed only when the engine route failed; it is
 // recorded first, and if that fails nothing else happens (drm-signout.mjs).
@@ -3382,7 +3401,7 @@ app.whenReady().then(() => {
     // reachability at startup and silently falls back to the Apple CDN if the
     // engine isn't running, so a missing binary is not a hard failure.
     startEngine();
-    ensureFairPlayLibs();
+    void ensureFairPlayLibs();
 
     // Cold-start deep link: if Kapple Music was launched with a URL argument (e.g. from
     // xdg-open or a browser "Open in Kapple Music" prompt), dispatch it after the window

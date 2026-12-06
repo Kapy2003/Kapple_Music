@@ -168,6 +168,9 @@ open source. The `.run` installer fetches them at the end of the install; the ot
 - They go to `~/.config/kapple-music/drm/rootfs/system/lib64`. To retry or repair, run the bundled
   script: `sh ~/.local/lib/kapple-music/resources/fetch-fairplay-libs.sh` (adjust the path for `--system`
   installs or an extracted AppImage), or in a source checkout: `sh scripts/fetch-fairplay-libs.sh`.
+- If lossless still does not switch on, the engine and download output is in
+  `~/.local/state/kapple-music/kapple.log` (or `$XDG_STATE_HOME/kapple-music/`); **Settings → Engine Status →
+  Open log folder** opens it. Tokens, account details and signed URLs are removed before anything is written.
 
 </details>
 

@@ -9920,6 +9920,17 @@ window.kappleGetQueueInfo = function () {
         const refreshBtn = makeBtn('Refresh');
         refreshBtn.onclick = () => openSettings();
         refreshRow.appendChild(refreshBtn);
+        // The log keeps engine and setup output that a launcher-started app has no terminal for.
+        if (window.kappleBridge?.openLogsDir) {
+            const logBtn = makeBtn('Open log folder');
+            logBtn.style.marginLeft = '8px';
+            window.kappleBridge.logsPath?.().then(p => { if (p) logBtn.title = p; }).catch(() => {});
+            logBtn.onclick = async () => {
+                const err = await window.kappleBridge.openLogsDir().catch(e => e?.message || 'failed');
+                if (err) logBtn.textContent = 'Log folder unavailable';
+            };
+            refreshRow.appendChild(logBtn);
+        }
         stBody.appendChild(refreshRow);
         const isResolved = d => {
             const st = d.state ?? {};

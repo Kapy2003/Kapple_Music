@@ -1,6 +1,11 @@
+import { spawn } from 'child_process';
+import { createHash } from 'crypto';
+import { once } from 'events';
+import { constants as fsConstants, createReadStream, createWriteStream, existsSync } from 'fs';
+import { chmod, mkdir, mkdtemp, open, rename, rm } from 'fs/promises';
 import path from 'path';
-import { createWriteStream, chmodSync, renameSync, existsSync, accessSync, unlinkSync, constants as fsConstants } from 'fs';
 import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 
 /**
  * Compare two semver-like version strings (e.g. 'v1.2.0' vs '1.1.1').
@@ -67,7 +72,7 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
             if (install.mode === 'appimage') {
                 asset = data.assets.find(a => a.name?.endsWith('.AppImage'));
             } else if (install.mode === 'installed') {
-                asset = data.assets.find(a => a.name?.endsWith('.run')) || data.assets.find(a => a.name?.endsWith('.AppImage'));
+                asset = data.assets.find(a => a.name?.endsWith('.run'));
             } else {
                 asset = data.assets.find(a => a.name?.endsWith('.run')) || data.assets.find(a => a.name?.endsWith('.AppImage'));
             }
@@ -82,7 +87,8 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
             releaseNotes: data.body || '',
             assetName: asset?.name || null,
             assetUrl: asset?.browser_download_url || null,
-            assetSize: asset?.size || 0,
+            assetDigest: asset?.digest ?? null,
+            assetSize: asset?.size ?? null,
             installMode: install.mode,
             isAppImage: install.mode === 'appimage',
             isInstalled: install.mode === 'installed',
@@ -94,56 +100,129 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
     }
 }
 
-/**
- * Downloads an update asset in the background to targetPath with progress reporting.
- */
-export async function downloadAsset({ assetUrl, targetPath, netFetch, onProgress }) {
-    const fetchFn = netFetch || globalThis.fetch;
-    const resp = await fetchFn(assetUrl);
-    if (!resp.ok) throw new Error(`Download failed: HTTP ${resp.status}`);
-
-    const total = parseInt(resp.headers?.get?.('content-length') || '0', 10);
+function assetVerifier({ assetDigest, assetSize }, onProgress) {
+    if (typeof assetDigest !== 'string' || !/^sha256:[a-f0-9]{64}$/i.test(assetDigest)) {
+        throw new Error('Missing or invalid SHA-256 digest for update asset');
+    }
+    if (!Number.isSafeInteger(assetSize) || assetSize <= 0) {
+        throw new Error('Missing or invalid size for update asset');
+    }
+    const hash = createHash('sha256');
     let downloaded = 0;
+    return {
+        add(chunk) {
+            downloaded += chunk.length;
+            if (downloaded > assetSize) throw new Error('Update asset size does not match release metadata');
+            hash.update(chunk);
+            onProgress?.({ downloaded, total: assetSize });
+        },
+        verify() {
+            if (downloaded !== assetSize) throw new Error('Update asset size does not match release metadata');
+            if (`sha256:${hash.digest('hex')}` !== assetDigest.toLowerCase()) {
+                throw new Error('Update asset SHA-256 does not match release metadata');
+            }
+        },
+    };
+}
 
-    const fileStream = createWriteStream(targetPath);
+export async function discardStagedUpdate(update) {
+    if (update) await rm(path.dirname(update.path), { recursive: true, force: true }).catch(() => {});
+}
+
+// The random directory is private (0700 on Linux). Keep the payload non-executable while staged.
+export async function downloadAsset({ assetUrl, assetDigest, assetSize, stagingRoot, netFetch, onProgress, signal }) {
+    const verifier = assetVerifier({ assetDigest, assetSize }, onProgress);
+    await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+    const stagingDir = await mkdtemp(path.join(stagingRoot, 'update-'));
+    const update = { path: path.join(stagingDir, 'package'), assetDigest, assetSize };
     try {
-        await new Promise((resolve, reject) => {
-            const stream = Readable.fromWeb(resp.body);
-            stream.on('data', chunk => {
-                downloaded += chunk.length;
-                if (onProgress) onProgress({ downloaded, total });
-            });
-            stream.pipe(fileStream);
-            stream.on('error', reject);
-            fileStream.on('finish', resolve);
-            fileStream.on('error', reject);
-        });
-        chmodSync(targetPath, 0o755);
-        return { ok: true, path: targetPath, downloaded, total };
+        const response = await (netFetch || globalThis.fetch)(assetUrl, { signal });
+        if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
+        await pipeline(
+            Readable.fromWeb(response.body),
+            async function* (source) {
+                for await (const chunk of source) {
+                    verifier.add(chunk);
+                    yield chunk;
+                }
+            },
+            createWriteStream(update.path, { flags: 'wx', mode: 0o600 }),
+            { signal },
+        );
+        verifier.verify();
+        return update;
     } catch (err) {
-        try { unlinkSync(targetPath); } catch (_) {}
+        await discardStagedUpdate(update);
         throw err;
     }
 }
 
-/**
- * Downloads the updated AppImage, verifies writeability, and atomically replaces the running AppImage.
- */
-export async function applyAppImageUpdate({ assetUrl, envAppImage = process.env.APPIMAGE, netFetch, onProgress }) {
-    if (!envAppImage || !existsSync(envAppImage)) {
-        return { ok: false, reason: 'not-appimage' };
-    }
-    const dir = path.dirname(envAppImage);
+async function verifyStagedUpdate(update) {
+    const verifier = assetVerifier(update);
+    const handle = await open(update.path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
     try {
-        accessSync(dir, fsConstants.W_OK);
-    } catch (_) {
-        return { ok: false, reason: 'dir-not-writable' };
+        if (!(await handle.stat()).isFile()) throw new Error('Staged update is not a regular file');
+        for await (const chunk of handle.createReadStream({ autoClose: false })) {
+            verifier.add(chunk);
+        }
+        verifier.verify();
+    } finally {
+        await handle.close();
     }
+}
 
-    const partPath = `${envAppImage}.update-${Date.now()}`;
-    await downloadAsset({ assetUrl, targetPath: partPath, netFetch, onProgress });
+export async function applyAppImageUpdate(update, appImagePath) {
+    let candidate;
+    try {
+        if (!appImagePath || !existsSync(appImagePath)) throw new Error('Current AppImage is missing');
+        // The final rename must be atomic even when the AppImage and config are on different filesystems.
+        const dir = await mkdtemp(path.join(path.dirname(appImagePath), '.kapple-update-'));
+        candidate = { ...update, path: path.join(dir, 'package') };
+        try {
+            await rename(update.path, candidate.path);
+        } catch (err) {
+            if (err.code !== 'EXDEV') throw err;
+            await pipeline(
+                createReadStream(update.path, {
+                    flags: fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+                    end: update.assetSize, // Read one extra byte so verification rejects an oversized copy.
+                }),
+                createWriteStream(candidate.path, { flags: 'wx', mode: 0o600 }),
+            );
+        }
+        await verifyStagedUpdate(candidate);
+        await chmod(candidate.path, 0o755);
+        await rename(candidate.path, appImagePath);
+    } finally {
+        await discardStagedUpdate(candidate);
+        await discardStagedUpdate(update);
+    }
+}
 
-    chmodSync(partPath, 0o755);
-    renameSync(partPath, envAppImage);
-    return { ok: true, path: envAppImage };
+export async function launchInstallerUpdate(update, { waitPid = process.pid, execPath = process.execPath } = {}) {
+    try {
+        await verifyStagedUpdate(update);
+        // The app flushes its state before quitting. Check the package again after that wait,
+        // immediately before making it executable and running it.
+        const script = `
+            tail --pid="$1" -f /dev/null 2>/dev/null || sleep 1
+            if [ ! -L "$2" ] && [ -f "$2" ] && [ "$(stat -c %s -- "$2")" = "$4" ] &&
+               digest=$(sha256sum < "$2") && [ "$digest" = "$5  -" ]; then
+                chmod 755 -- "$2" && "$2" --force >/dev/null 2>&1
+            fi
+            rm -f -- "$2"
+            rmdir -- "$(dirname -- "$2")"
+            "$3" &
+        `;
+        const child = spawn('bash', [
+            '-c', script, '_', String(waitPid), update.path, execPath,
+            String(update.assetSize), update.assetDigest.slice('sha256:'.length).toLowerCase(),
+        ], { detached: true, stdio: 'ignore' });
+        await once(child, 'spawn');
+        child.unref();
+        return child;
+    } catch (err) {
+        await discardStagedUpdate(update);
+        throw err;
+    }
 }

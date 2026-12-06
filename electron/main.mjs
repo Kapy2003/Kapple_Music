@@ -12,7 +12,7 @@ process.stderr.on('error', (e) => { if (!['EPIPE', 'EIO'].includes(e.code)) thro
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import path from 'path';
-import { readFileSync, existsSync, statSync, readFileSync as readFile, writeFileSync, mkdirSync, unlinkSync, createWriteStream, createReadStream, readdirSync, cpSync, renameSync, chmodSync } from 'fs';
+import { readFileSync, existsSync, statSync, readFileSync as readFile, writeFileSync, mkdirSync, unlinkSync, createWriteStream, createReadStream, readdirSync, cpSync } from 'fs';
 import { readFile as readFileAsync } from 'fs/promises';
 import os from 'os';
 import { isatty } from 'tty';
@@ -32,7 +32,7 @@ import { gnomeWallpaperPath } from './wallpaper.mjs';
 import https from 'https';
 import { autoAuthenticate } from './drm-autoauth.mjs';
 import { cleanBlur, cleanGlassOpacity, sidebarOpacityControl, artNavAlpha } from './src/engine/sidebar-glass.js';
-import { checkAppUpdate, downloadAsset } from './updater.mjs';
+import { applyAppImageUpdate, checkAppUpdate, discardStagedUpdate, downloadAsset, launchInstallerUpdate } from './updater.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1836,9 +1836,11 @@ let _updaterState = {
     readyUpdate: null,
 };
 let _updateCheckPromise = null;
+let _updateDownloadController = null;
+let _applyingUpdate = false;
 
 async function startBackgroundUpdate(targetWin, force = false, { download = true } = {}) {
-    if (_updaterState.status === 'downloading') {
+    if (isQuitting || _applyingUpdate || _updaterState.status === 'downloading') {
         return _updaterState;
     }
     if (_updaterState.status === 'ready' && !force) {
@@ -1850,6 +1852,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
     if (_updateCheckPromise) {
         const res = await _updateCheckPromise;
         if (!download || res.status !== 'available') return res;
+        return startBackgroundUpdate(targetWin, force, { download });
     }
 
     const p = (async () => {
@@ -1860,6 +1863,9 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
             let info = _updaterState.info;
             if (needFetch) {
                 _updaterState.status = 'checking';
+                const previousUpdate = _updaterState.readyUpdate;
+                _updaterState.readyUpdate = null;
+                await discardStagedUpdate(previousUpdate);
                 info = await checkAppUpdate({
                     currentVersion: app.getVersion(),
                     netFetch: electronNet.fetch.bind(electronNet),
@@ -1867,7 +1873,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
                 });
                 _updaterState.info = info;
             }
-            if (!info?.hasUpdate) {
+            if (isQuitting || !info?.hasUpdate) {
                 _updaterState.status = 'idle';
                 return _updaterState;
             }
@@ -1911,16 +1917,15 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
                 targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: 0 });
             }
 
-            const tmpDir = os.tmpdir();
-            const stagingPath = info.isAppImage
-                ? `${process.env.APPIMAGE}.update-${Date.now()}`
-                : path.join(tmpDir, `kapple-update-${info.latestVersion}-${Date.now()}.run`);
-
-            console.log(`[Kapple Music Updater] Downloading v${info.latestVersion} update in background to ${stagingPath}...`);
-            await downloadAsset({
+            console.log(`[Kapple Music Updater] Downloading v${info.latestVersion} update in background...`);
+            _updateDownloadController = new AbortController();
+            const update = await downloadAsset({
                 assetUrl: info.assetUrl,
-                targetPath: stagingPath,
+                assetDigest: info.assetDigest,
+                assetSize: info.assetSize,
+                stagingRoot: CONFIG_DIR,
                 netFetch: electronNet.fetch.bind(electronNet),
+                signal: _updateDownloadController.signal,
                 onProgress: ({ downloaded, total }) => {
                     const pct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
                     _updaterState.percent = pct;
@@ -1932,8 +1937,8 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
 
             _updaterState.status = 'ready';
             _updaterState.readyUpdate = {
+                ...update,
                 version: info.latestVersion,
-                path: stagingPath,
                 mode: info.installMode,
             };
             console.log(`[Kapple Music Updater] Update v${info.latestVersion} downloaded and ready.`);
@@ -1945,6 +1950,10 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
         } catch (err) {
             _updaterState.status = 'error';
             _updaterState.error = err.message;
+            const update = _updaterState.readyUpdate;
+            _updaterState.readyUpdate = null;
+            await discardStagedUpdate(update);
+            if (isQuitting) return _updaterState;
             console.error('[Kapple Music Updater] Background update failed:', err);
             if (targetWin && !targetWin.isDestroyed()) {
                 targetWin.webContents.send('updater:status', {
@@ -1953,44 +1962,45 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
                     error: err.message,
                 });
             }
-        } finally {
-            if (_updateCheckPromise === p) _updateCheckPromise = null;
         }
         return _updaterState;
     })();
     _updateCheckPromise = p;
-    return p;
+    try {
+        return await p;
+    } finally {
+        _updateDownloadController = null;
+        _updateCheckPromise = null;
+    }
 }
 
 async function applyUpdate() {
-    if (_updaterState.readyUpdate) {
-        const { path: updatePath, mode } = _updaterState.readyUpdate;
-        if (!existsSync(updatePath)) {
-            _updaterState.status = 'error';
-            _updaterState.readyUpdate = null;
-            _updaterState.error = 'Downloaded update file is missing';
-        } else if (mode === 'appimage' && process.env.APPIMAGE) {
-            try {
-                renameSync(updatePath, process.env.APPIMAGE);
-                chmodSync(process.env.APPIMAGE, 0o755);
-                console.log(`[Kapple Music Updater] AppImage updated in-place to ${process.env.APPIMAGE}, relaunching...`);
-                app.relaunch({ execPath: process.env.APPIMAGE });
-                // Quit normally so before-quit stops the Go engine and flushes session state.
-                app.quit();
-                return { ok: true, relaunched: true };
-            } catch (err) {
-                _updaterState.status = 'error';
-                _updaterState.readyUpdate = null;
-                _updaterState.error = err.message;
-                console.error('[Kapple Music Updater] Failed to apply AppImage update:', err);
+    if (_applyingUpdate || _updateCheckPromise || isQuitting) return { ok: false };
+    const update = _updaterState.readyUpdate;
+    if (_updaterState.status === 'ready' && update) {
+        _applyingUpdate = true;
+        try {
+            if (update.mode === 'appimage') {
+                const appImagePath = process.env.APPIMAGE;
+                await applyAppImageUpdate(update, appImagePath);
+                app.relaunch({ execPath: appImagePath });
+            } else {
+                // Refresh FairPlay stubs and verify library checksums before relaunch.
+                await launchInstallerUpdate(update);
             }
-        } else if (mode === 'installed') {
-            console.log(`[Kapple Music Updater] Applying installed package update via ${updatePath}, relaunching...`);
-            // Refresh FairPlay stubs and verify library checksums before relaunch.
-            const script = 'tail --pid="$1" -f /dev/null 2>/dev/null || sleep 1; "$2" --force >/dev/null 2>&1; rm -f "$2"; "$3" &';
-            spawn('bash', ['-c', script, '_', String(process.pid), updatePath, process.execPath], { detached: true, stdio: 'ignore' }).unref();
+            // Quit normally so before-quit stops the Go engine and flushes session state.
             app.quit();
             return { ok: true, relaunched: true };
+        } catch (err) {
+            _updaterState.status = 'error';
+            _updaterState.readyUpdate = null;
+            _updaterState.error = err.message;
+            _applyingUpdate = false;
+            console.error('[Kapple Music Updater] Failed to apply update:', err);
+            if (win && !win.isDestroyed()) {
+                win.webContents.send('updater:status', { status: 'error', version: update.version, error: err.message });
+            }
+            return { ok: false, error: err.message };
         }
     }
     const url = _updaterState.info?.releaseUrl || 'https://github.com/Kapy2003/Kapple_Music/releases/latest';
@@ -3419,6 +3429,8 @@ app.on('before-quit', (e) => {
     if (isQuitting) return; // prevent re-entry from the app.quit() we call below
     e.preventDefault();
     isQuitting = true;
+    const pendingDownload = _updateDownloadController && _updateCheckPromise;
+    _updateDownloadController?.abort();
     // Ask the renderer to flush its in-memory resume state to IPC immediately.
     // We then wait 300ms for the IPC round-trip + store update to land before
     // sync-writing to disk and really quitting.
@@ -3431,6 +3443,8 @@ app.on('before-quit', (e) => {
         part.flushStorageData();
         await Promise.race([part.cookies.flushStore().catch(() => { }), new Promise(r => setTimeout(r, 3000))]);
         await stopEngine();
+        await pendingDownload;
+        if (!_applyingUpdate) await discardStagedUpdate(_updaterState.readyUpdate);
         if (tray) { tray.destroy(); tray = null; }
         // Cleanup is complete: the web player's unload handlers must not be able to veto the quit
         // and leave a window open with a stopped engine.

@@ -25,6 +25,7 @@ import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
 import { validBackstop, writeBackstop, clearCredentialsFlow } from './drm-signout.mjs';
+import { hasStrongEncryption, dropUnsafePassword, applySignIn } from './secret-store.mjs';
 import { parseByteRange } from './range.mjs';
 import { shouldShowOffline, offlineHash } from './load-failure.mjs';
 import { runCleanupThrottled, cleanupCache } from './config-cleanup.mjs';
@@ -61,7 +62,8 @@ function savePrefs(p) {
 
 // ── Encrypted store ───────────────────────────────────────────────────────────
 // Per-key AES-256-GCM encryption via Electron safeStorage (OS keyring / DPAPI).
-// Falls back to plaintext in the same file if safeStorage is unavailable.
+// Falls back to plaintext in the same file if safeStorage is unavailable. The Apple ID password
+// is only kept with a real keyring (secret-store.mjs), never in a plaintext or basic_text store.
 const STORE_FILE = path.join(CONFIG_DIR, 'kapple-store.enc');
 let _storeCache = null;    // in-memory cache to avoid race on rapid writes
 let _storeDirty = false;
@@ -75,7 +77,10 @@ async function _storeLoad() {
         _storeCache = enc
             ? JSON.parse(safeStorage.decryptString(raw))
             : JSON.parse(raw.toString('utf8'));
-        if (migrateStoreKeys(_storeCache)) { _storeDirty = true; _storeFlush(); }
+        const migrated = migrateStoreKeys(_storeCache);
+        const scrubbed = dropUnsafePassword(_storeCache, hasStrongEncryption(safeStorage));
+        if (scrubbed) console.log('[Kapple Music] No system keyring: removed the saved Apple ID password');
+        if (migrated || scrubbed) { _storeDirty = true; _storeFlush(); }
     } catch { _storeCache = {}; }
     return _storeCache;
 }
@@ -2697,17 +2702,19 @@ ipcMain.handle('lastfm:set-credentials', async (_, c) => {
 });
 
 // Called once Apple has accepted a sign-in. The email is kept to pre-fill the form and to show
-// which account is signed in; the password only when the user ticked "Remember password".
+// which account is signed in; the password only when the user ticked "Remember password" and a
+// system keyring protects the store.
 ipcMain.handle('drm:save-credentials', async (_, c) => {
     if (typeof c?.email !== 'string' || c.email.length > 256) return { ok: false };
-    const remember = c.remember === true && typeof c.password === 'string' && c.password.length > 0 && c.password.length <= 256;
     const store = await _storeLoad();
-    store.drm_email = c.email.trim();
-    store.drm_verified = true; // only called once Apple has accepted the sign-in
-    if (remember) store.drm_password = c.password; else delete store.drm_password;
+    const passwordSaved = applySignIn(store, c, hasStrongEncryption(safeStorage));
     _storeDirty = true; _storeFlush();
-    return { ok: true };
+    return { ok: true, passwordSaved };
 });
+
+// Whether "Remember password" can be offered: false with no system keyring (plaintext or
+// basic_text store), where the password is never saved.
+ipcMain.handle('drm:can-remember-password', () => hasStrongEncryption(safeStorage));
 
 // The account signed in on this computer, for the sign-in form and the Settings row ('' if none).
 ipcMain.handle('drm:saved-email', async () => {

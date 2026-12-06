@@ -104,6 +104,7 @@ extern "C" int aml_lib_login_guarded(const char *username, const char *password)
         g_recovery_valid = false;
         fprintf(stderr, "[guard] drm_lib_login: exception escaped\n");
         fflush(stderr);
+        drm_lib_abort_login();
         return -1;
     }
 
@@ -112,9 +113,11 @@ extern "C" int aml_lib_login_guarded(const char *username, const char *password)
     } catch (const std::exception &e) {
         fprintf(stderr, "[guard] drm_lib_login exception: %s\n", e.what());
         fflush(stderr);
+        drm_lib_abort_login();
     } catch (...) {
         fprintf(stderr, "[guard] drm_lib_login: unknown C++ exception\n");
         fflush(stderr);
+        drm_lib_abort_login();
     }
 
     g_recovery_valid = false;
@@ -176,6 +179,7 @@ extern "C" int aml_lib_login_guarded(const char *username, const char *password)
     } catch (...) {
         fprintf(stderr, "[guard] drm_lib_login: unknown C++ exception\n");
     }
+    drm_lib_abort_login();
     return -1;
 }
 

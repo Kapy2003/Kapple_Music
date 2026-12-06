@@ -37,6 +37,7 @@ extern uint8_t pbErrCallback[32];
 /* init helpers (defined in main.c, de-staticized) */
 extern void              drm_init_internal(void);
 extern struct shared_ptr drm_init_ctx(void);
+extern void              write_drm_state(const char *state);
 
 /* globals in main.c (de-staticized) */
 extern struct shared_ptr apInf;
@@ -203,18 +204,6 @@ static int drm_lib_init_impl(const drm_lib_config_t *cfg)
     g_drm_state_cb = cfg->state_cb;
     g_drm_state_ud = cfg->state_ud;
 
-    /* The wrapper keeps its own handles for symbol forwarding.  Initialize
-     * those handles here; hybris_init_libs() is idempotent, so this reuses the
-     * namespace already opened by the backend rather than reloading it. */
-    if (cfg->lib64_dir && cfg->lib64_dir[0]) {
-        setenv("HYBRIS_ANDROID_LIB64", cfg->lib64_dir, 1);
-        if (hybris_init_libs(cfg->lib64_dir) != 0) {
-            g_init_result = -1;
-            pthread_mutex_unlock(&g_init_mutex);
-            return -1;
-        }
-    }
-
     /* Synthesise a fake args_info from cfg so the rest of main.c still works */
     memset(&args_info, 0, sizeof(args_info));
     if (cfg->base_dir) {
@@ -241,6 +230,18 @@ static int drm_lib_init_impl(const drm_lib_config_t *cfg)
         }
     }
     offlineFlag = cfg->offline_only ? 1 : 0;
+
+    /* The wrapper keeps its own handles for symbol forwarding.  Initialize
+     * those handles here; hybris_init_libs() is idempotent, so this reuses the
+     * namespace already opened by the backend rather than reloading it. */
+    if (cfg->lib64_dir && cfg->lib64_dir[0]) {
+        setenv("HYBRIS_ANDROID_LIB64", cfg->lib64_dir, 1);
+        if (hybris_init_libs(cfg->lib64_dir) != 0) {
+            g_init_result = -1;
+            pthread_mutex_unlock(&g_init_mutex);
+            return -1;
+        }
+    }
 
     /* Credentials for fresh login */
     if (cfg->username && cfg->password) {
@@ -344,8 +345,7 @@ static int drm_lib_init_impl(const drm_lib_config_t *cfg)
     }
     DRM_DEBUG("[drm_lib] calling state_cb RUNNING\n");
 
-    if (g_drm_state_cb)
-        g_drm_state_cb("RUNNING", g_drm_state_ud);
+    write_drm_state("RUNNING");
 
     g_init_result = 0;
 #ifdef _WIN32
@@ -359,6 +359,7 @@ int drm_lib_init(const drm_lib_config_t *cfg)
 {
     int rc = drm_lib_init_impl(cfg);
     forget_credentials();
+    if (rc != 0) write_drm_state("FAILED");
     return rc;
 }
 
@@ -410,7 +411,14 @@ int drm_lib_login(const char *username, const char *password)
 {
     int rc = drm_lib_login_impl(username, password);
     forget_credentials();
+    write_drm_state(rc == 0 ? "RUNNING" : "FAILED");
     return rc;
+}
+
+void drm_lib_abort_login(void)
+{
+    forget_credentials();
+    write_drm_state("FAILED");
 }
 
 /* Why the last sign-in failed, in words fit for the sign-in form ("" when there is nothing to say). */
@@ -428,7 +436,7 @@ void drm_lib_abort_init(void)
     forget_credentials();
     pthread_mutex_trylock(&g_init_mutex); /* held by the aborted init, or free: either way it ends unlocked */
     pthread_mutex_unlock(&g_init_mutex);
-    if (g_drm_state_cb) g_drm_state_cb("FAILED", g_drm_state_ud);
+    write_drm_state("FAILED");
 }
 
 /* ── drm_lib_shutdown ───────────────────────────────────────────────────────*/

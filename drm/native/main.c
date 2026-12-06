@@ -36,6 +36,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 #define SOCK_CLOEXEC 0
 #ifndef SO_REUSEPORT
 #define SO_REUSEPORT SO_REUSEADDR
@@ -126,15 +127,38 @@ void          *g_drm_state_ud = NULL;
  *         RECOVERY  FAILED  STOPPED
  * In library mode, also fires g_drm_state_cb if set.
  */
-static void write_drm_state(const char *state) {
+static int save_drm_state(const char *base_dir, const char *state) {
+    char path[2048], temp[sizeof(path) + sizeof(".XXXXXX")];
+    if (snprintf(path, sizeof(path), "%s/drm-state", base_dir) >= (int)sizeof(path))
+        return -1;
+#ifdef _WIN32
+    if (!GetTempFileNameA(base_dir, "drm", 0, temp)) return -1;
+    FILE *fp = fopen(temp, "w");
+#else
+    snprintf(temp, sizeof(temp), "%s.XXXXXX", path);
+    int fd = mkstemp(temp);
+    if (fd < 0) return -1;
+    FILE *fp = fdopen(fd, "w");
+    if (!fp) close(fd);
+#endif
+    if (fp) {
+        int written = fprintf(fp, "%s\n", state);
+        if (fclose(fp) == 0 && written >= 0) {
+#ifdef _WIN32
+            if (MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING)) return 0;
+#else
+            if (rename(temp, path) == 0) return 0;
+#endif
+        }
+    }
+    remove(temp);
+    return -1;
+}
+
+void write_drm_state(const char *state) {
+    if (args_info.base_dir_arg && save_drm_state(args_info.base_dir_arg, state) != 0)
+        fprintf(stderr, "[!] Could not write drm-state (%s)\n", state);
     if (g_drm_state_cb) g_drm_state_cb(state, g_drm_state_ud);
-    if (!args_info.base_dir_arg) return;
-    char path[512];
-    snprintf(path, sizeof(path), "%s/drm-state", args_info.base_dir_arg);
-    FILE *fp = fopen(path, "w");
-    if (!fp) return;
-    fprintf(fp, "%s\n", state);
-    fclose(fp);
 }
 
 /* Protects preshareCtx against concurrent access from the main decrypt

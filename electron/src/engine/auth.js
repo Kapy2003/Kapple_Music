@@ -21,3 +21,39 @@ export function authProgress(status) {
 export function drmURL(base, endpoint) {
     return `${base.replace(/\/+$/, '')}/api/v1/drm/${endpoint}`;
 }
+
+const musicKitStorefronts = new WeakMap();
+
+export function musicKitSession(mk) {
+    const musicUserToken = (mk?.isAuthorized || mk?.authorizationStatus === 3) ? mk.musicUserToken || '' : '';
+    const account = musicKitStorefronts.get(mk);
+    const storefront = account?.token === musicUserToken ? account.storefront : '';
+    return { musicUserToken, storefront, developerToken: mk?.developerToken || '' };
+}
+
+export async function resolveMusicKitStorefront(mk) {
+    const { musicUserToken } = musicKitSession(mk);
+    if (!musicUserToken) {
+        musicKitStorefronts.delete(mk);
+        return '';
+    }
+    const previous = musicKitStorefronts.get(mk);
+    if (previous?.token === musicUserToken) return previous.request;
+
+    // MusicKit can supply a default country before it learns the account's region.
+    const account = { token: musicUserToken, storefront: '' };
+    musicKitStorefronts.set(mk, account);
+    account.request = Promise.resolve()
+        .then(() => mk.api.music('/v1/me/storefront'))
+        .then(result => {
+            if (musicKitStorefronts.get(mk) !== account || musicKitSession(mk).musicUserToken !== musicUserToken) return '';
+            const country = result?.data?.data?.[0]?.id;
+            if (typeof country === 'string' && /^[a-z]{2}$/i.test(country)) account.storefront = country.toLowerCase();
+            return account.storefront;
+        })
+        .catch(() => '')
+        .finally(() => {
+            if (!account.storefront && musicKitStorefronts.get(mk) === account) musicKitStorefronts.delete(mk);
+        });
+    return account.request;
+}

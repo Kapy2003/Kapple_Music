@@ -48,5 +48,19 @@ test('a small queue is sent whole', async () => {
     reset();
     const p = sc.sendContext({ type: 'queue', reason: 's', slot: 'queue', tracks: [{ id: '1' }, { id: '2' }], currentIndex: 1 });
     await tick(); putResolvers[0]('j'); await p;
-    assert.equal(JSON.parse(calls.find(c => c.method === 'PUT').body).tracks.length, 2);
+    const { tracks } = JSON.parse(calls.find(c => c.method === 'PUT').body);
+    assert.equal(tracks.length, 2);
+    assert.ok(tracks.every(track => !Object.hasOwn(track, 'storefront')));
+});
+
+test('catalog navigation carries an explicit foreign storefront into prewarm', async () => {
+    reset();
+    globalThis.location.href = 'https://music.apple.com/jp/album/x/123';
+    sc.observeNavigation(() => ({ storefrontId: 'in' }));
+    await tick();
+    assert.match(calls.find(c => c.method === 'GET').url, /\/albums\/123\?sf=jp$/);
+    const { tracks } = JSON.parse(calls.find(c => c.method === 'PUT').body);
+    assert.equal(tracks[0].storefront, 'jp');
+    putResolvers[0]('j');
+    await tick();
 });

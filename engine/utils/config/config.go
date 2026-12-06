@@ -1,7 +1,7 @@
 package config
 
 type ConfigSet struct {
-	Storefront           string `yaml:"storefront"`
+	CatalogStorefront    string `yaml:"catalog-storefront"`
 	MediaUserToken       string `yaml:"media-user-token"`
 	AuthorizationToken   string `yaml:"authorization-token"`
 	Language             string `yaml:"language"`

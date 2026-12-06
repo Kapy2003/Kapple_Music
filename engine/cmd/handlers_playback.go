@@ -128,27 +128,20 @@ func (s *APIServer) handleCreatePlayback(w http.ResponseWriter, r *http.Request)
 	if token == "" {
 		token = s.token()
 	}
+	accountMUT, accountSF := s.accountSession()
 	mut := req.MUT
 	if mut == "" {
-		// musicUserToken() checks the in-memory MK token pushed at startup via
-		// POST /api/v1/library/token before falling back to the MUSIC_TOKEN file.
-		// This lets lossless work from the web-player session without any DRM file.
-		mut = s.musicUserToken()
+		mut = accountMUT
 	}
 	if token == "" || mut == "" {
 		http.Error(w, "not authenticated — provide token+mediaUserToken in request body or configure them", http.StatusUnauthorized)
 		return
 	}
-	s.setToken(token)
-	// Also update the MK music user token used by library API calls.
-	// req.MUT is the media-user-token cookie from the web session — the correct
-	// web-auth Music-User-Token paired with the web developer JWT above.
-	s.setMusicUserToken(mut)
-
-	sf := req.Storefront
-	if sf == "" {
-		sf = s.storefront()
+	sf := resolveStorefront(req.Storefront, accountSF, "")
+	if !requireStorefront(w, sf) {
+		return
 	}
+	s.setToken(token)
 
 	// Use a pre-warmed session if the prefetch scheduler already opened one
 	// for this asset at the matching quality tier. This skips the webplayback
@@ -159,7 +152,11 @@ func (s *APIServer) handleCreatePlayback(w http.ResponseWriter, r *http.Request)
 	if !req.Capabilities.Atmos && !req.Capabilities.Video {
 		if sessionID, ok := s.scheduler.TakePreWarmed(req.AssetID, req.Capabilities.Lossless); ok {
 			if preOpened, found := s.pm.GetSession(sessionID); found {
-				sess = preOpened
+				if preOpened.Storefront == sf {
+					sess = preOpened
+				} else {
+					s.pm.Release(sessionID)
+				}
 			}
 		}
 	}
@@ -485,7 +482,29 @@ func (s *APIServer) handlePlaybackContext(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	jobID := s.scheduler.Submit(payload)
+	mut, accountSF := s.accountSession()
+	token := s.token()
+	if token == "" || mut == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	hasStorefront := false
+	for i := range payload.Tracks {
+		track := &payload.Tracks[i]
+		track.Storefront = resolveStorefront(track.Storefront, accountSF, "")
+		if track.Storefront == "" {
+			continue
+		}
+		if !requireStorefront(w, track.Storefront) {
+			return
+		}
+		hasStorefront = true
+	}
+	if !hasStorefront {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	jobID := s.scheduler.SubmitWithCredentials(payload, token, mut)
 	writeJSON(w, http.StatusAccepted, map[string]string{"jobId": jobID})
 }
 

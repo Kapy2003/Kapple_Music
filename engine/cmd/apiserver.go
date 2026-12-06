@@ -484,8 +484,10 @@ type APIServer struct {
 	tokenMu     sync.RWMutex
 	cachedToken string // bearer token cached from the most recent browser request
 
-	mkTokenMu    sync.RWMutex
-	mkMusicToken string // MusicKit JS Music-User-Token (web auth, not Android DRM)
+	mkTokenMu         sync.RWMutex
+	mkMusicToken      string // MusicKit JS Music-User-Token (web auth, not Android DRM)
+	mkStorefront      string
+	catalogStorefront string
 
 	// Observability
 	openLatency *ring.Buffer    // session-open latency ring buffer (last 100 opens)
@@ -501,6 +503,8 @@ type APIServer struct {
 type ServerConfig struct {
 	DRMBinaryPath string
 	DRMBaseDir    string
+	// CatalogStorefront is an optional country code for public catalog lookups.
+	CatalogStorefront string
 	// ExportFloorKbps is the minimum export rate (KiB/s) while playback
 	// streams; 0 selects the export package default.
 	ExportFloorKbps int
@@ -521,6 +525,9 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 		openCB:       newCircuitBreaker(3, 60*time.Second),
 		shutdownCtx:  shutCtx,
 		shutdownStop: shutStop,
+	}
+	if countryStorefrontRe.MatchString(cfg.CatalogStorefront) {
+		s.catalogStorefront = strings.ToLower(cfg.CatalogStorefront)
 	}
 
 	// DRM subsystem constructed first: DRMManager is passed to the PlaybackManager
@@ -1041,16 +1048,20 @@ func (s *APIServer) mediaUserToken() string {
 	return ""
 }
 
-// storefront returns the storefront identifier from the DRM session file.
-// The raw session value is normalized (strips the platform/content-class suffix
-// the wrapper appends, e.g. "143467-2,31" → "143467").
-func (s *APIServer) storefront() string {
+// accountSession reads the token and routing storefront from the same source.
+// A signed-in web session can coexist with files from a different native account.
+func (s *APIServer) accountSession() (mut, storefront string) {
+	if mut, storefront = s.webSessionTokens(); mut != "" {
+		return mut, storefront
+	}
 	if s.session != nil {
-		if sf := s.session.ReadStorefrontID(); sf != "" {
-			return drm.NormalizeStorefrontID(sf)
+		var nativeSF string
+		mut, nativeSF = s.session.NativeSessionTokens()
+		if sf := drm.NormalizeStorefrontID(nativeSF); mut != "" && routingStorefrontRe.MatchString(sf) {
+			storefront = strings.ToLower(sf)
 		}
 	}
-	return ""
+	return mut, storefront
 }
 
 // token returns the bearer token cached from the most recent browser request.
@@ -1076,9 +1087,7 @@ func (s *APIServer) setToken(tok string) {
 // musicUserToken returns the MusicKit JS Music-User-Token if one has been
 // pushed from the renderer, otherwise falls back to the DRM session token.
 func (s *APIServer) musicUserToken() string {
-	s.mkTokenMu.RLock()
-	t := s.mkMusicToken
-	s.mkTokenMu.RUnlock()
+	t, _ := s.webSessionTokens()
 	if t != "" {
 		return t
 	}
@@ -1090,18 +1099,19 @@ func (s *APIServer) musicUserToken() string {
 func (s *APIServer) webSessionTokens() (mut, storefront string) {
 	s.mkTokenMu.RLock()
 	defer s.mkTokenMu.RUnlock()
-	return s.mkMusicToken, ""
+	return s.mkMusicToken, s.mkStorefront
 }
 
-func (s *APIServer) setMusicUserToken(tok string) {
+func (s *APIServer) setWebSession(tok, sf string) {
 	if tok == "" {
-		return
+		sf = ""
 	}
 	s.mkTokenMu.Lock()
 	changed := s.mkMusicToken != tok
 	s.mkMusicToken = tok
+	s.mkStorefront = sf
 	s.mkTokenMu.Unlock()
-	if changed && s.dm != nil {
+	if changed && tok != "" && s.dm != nil {
 		s.dm.NoteWebSession() // reports the session and starts the DRM backend if it is not running
 	}
 }

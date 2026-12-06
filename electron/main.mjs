@@ -13,7 +13,7 @@ import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { readFileSync, existsSync, statSync, readFileSync as readFile, writeFileSync, mkdirSync, unlinkSync, createWriteStream, createReadStream, readdirSync, cpSync, renameSync, chmodSync } from 'fs';
-import { readFile as readFileAsync } from 'fs/promises';
+import { readFile as readFileAsync, readdir as readdirAsync } from 'fs/promises';
 import os from 'os';
 import { isatty } from 'tty';
 import net from 'net';
@@ -24,6 +24,7 @@ import { createLinkSchemeManager } from './link-schemes.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
+import { createPrefsStore } from './prefs-store.mjs';
 import { validBackstop, writeBackstop, clearCredentialsFlow } from './drm-signout.mjs';
 import { parseByteRange } from './range.mjs';
 import { shouldShowOffline, offlineHash } from './load-failure.mjs';
@@ -51,13 +52,7 @@ app.setPath('userData', path.join(CONFIG_DIR, 'electron-session'));
 // grew without bound (hundreds of MB past the cap).
 app.commandLine.appendSwitch('disk-cache-size', String(256 * 1024 * 1024));
 
-function loadPrefs() {
-    try { return JSON.parse(readFile(PREF_FILE, 'utf8')); } catch { return {}; }
-}
-function savePrefs(p) {
-    mkdirSync(CONFIG_DIR, { recursive: true });
-    writeFileAtomicSync(PREF_FILE, JSON.stringify(p, null, 2));
-}
+const { loadPrefs, savePrefs } = createPrefsStore(PREF_FILE);
 
 // ── Encrypted store ───────────────────────────────────────────────────────────
 // Per-key AES-256-GCM encryption via Electron safeStorage (OS keyring / DPAPI).
@@ -1805,14 +1800,14 @@ ipcMain.handle('downloads:list', async () => {
     if (!existsSync(dir)) return [];
     const results = [];
     const mediaExts = new Set(['.m4a', '.mp4', '.flac', '.alac', '.aac', '.mp3']);
-    function scan(d, depth = 0) {
+    async function scan(d, depth = 0) {
         if (depth > 3 || results.length >= 200) return;
         try {
-            const entries = readdirSync(d, { withFileTypes: true });
+            const entries = await readdirAsync(d, { withFileTypes: true });
             for (const e of entries) {
                 const full = path.join(d, e.name);
                 if (e.isDirectory()) {
-                    scan(full, depth + 1);
+                    await scan(full, depth + 1);
                 } else if (e.isFile()) {
                     const ext = path.extname(e.name).toLowerCase();
                     if (mediaExts.has(ext)) {
@@ -1822,7 +1817,7 @@ ipcMain.handle('downloads:list', async () => {
             }
         } catch (_) {}
     }
-    scan(dir);
+    await scan(dir);
     return results;
 });
 ipcMain.on('app:version', (event) => {

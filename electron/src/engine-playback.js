@@ -514,13 +514,25 @@ function _parseTTML(ttml) {
     return out;
 }
 
-function _slStop() {
+function _slPauseRAF() {
     if (_slRAFId) { cancelAnimationFrame(_slRAFId); _slRAFId = null; }
+}
+
+function _slStartRAF() {
+    if (_slActive && _slLines && !document.hidden && !_slRAFId) {
+        _slLastPaint = 0;
+        _slRAFId = requestAnimationFrame(_slRAFLoop);
+    }
+}
+
+function _slStop() {
+    _slPauseRAF();
     _slLines = null; _slCurLine = -1; _slWordEls = []; _slLinesEls = [];
 }
 
 function _slHide() {
     _slActive = false;
+    _slPauseRAF();
     if (_slOverlay) { _slOverlay.style.opacity = '0'; setTimeout(() => { if (_slOverlay && !_slActive) _slOverlay.style.display = 'none'; }, 350); }
 }
 
@@ -530,7 +542,7 @@ function _slShow() {
     _slOverlay.style.display = 'flex';
     requestAnimationFrame(() => { if (_slOverlay) _slOverlay.style.opacity = '1'; });
     if (_slLines && !_slLinesEls.length) _slRenderLines(_slLines);
-    if (!_slRAFId) _slRAFId = requestAnimationFrame(_slRAFLoop);
+    _slStartRAF();
 }
 
 function _slToggle() { _slActive ? _slHide() : _slShow(); }
@@ -613,18 +625,29 @@ function _slUpdateHighlight(posMs) {
 }
 
 function _slRAFLoop(ts) {
-    _slRAFId = requestAnimationFrame(_slRAFLoop);
-    if (!_slActive || !_slLines) return;
+    _slRAFId = null;
+    if (!_slActive || !_slLines || document.hidden) return;
     // _slUpdateHighlight rescans every line and restyles every word of the active
     // line, so at a 120 Hz display refresh it is doing that work ~120x/second. Word
     // highlighting is a progress fill: 30 fps is visually indistinguishable and does
     // a quarter of the style writes. Halve it again on battery, where the display is
     // usually 60 Hz anyway and the saving goes straight to runtime.
     const minGapMs = _powerMode === 'full' ? 33 : 66;
-    if (ts !== undefined && ts - _slLastPaint < minGapMs) return;
+    if (ts !== undefined && ts - _slLastPaint < minGapMs) {
+        _slRAFId = requestAnimationFrame(_slRAFLoop);
+        return;
+    }
     _slLastPaint = ts ?? 0;
     _slUpdateHighlight((_mkInstance?.currentPlaybackTime || 0) * 1000);
+    if (_slActive && _slLines && !document.hidden) {
+        _slRAFId = requestAnimationFrame(_slRAFLoop);
+    }
 }
+
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) _slPauseRAF();
+    else _slStartRAF();
+});
 
 async function _slInitForTrack(assetId) {
     const gen = ++_slGen;
@@ -649,7 +672,7 @@ async function _slInitForTrack(assetId) {
         if (!lines?.length || _slGen !== gen) return;
         _slLines = lines;
         // If overlay is already open, render immediately.
-        if (_slActive) { _slRenderLines(lines); if (!_slRAFId) _slRAFId = requestAnimationFrame(_slRAFLoop); }
+        if (_slActive) { _slRenderLines(lines); _slStartRAF(); }
     } catch (_) {}
 }
 
@@ -1087,6 +1110,7 @@ function bridgeDuration(mk, durationSec) {
             catch (_) {}
         }
     }
+    window._syncNpBadge?.();
 }
 
 function unbridgeDuration() {
@@ -1414,6 +1438,7 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
 (function () {
     let _npBadge = null;
     let _npBadgeLast = ''; // last rendered content key — skip DOM write when unchanged
+    let _srObs = null;
 
     function _npContent() {
         const { codec, sampleRate, bitDepth, spatialAudio } = _qualityBadgeInfo;
@@ -1439,14 +1464,18 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
     function _syncBadge() {
         if (!_npBadge) return;
         const { show, label, icon } = _npContent();
-        if (!show) { _npBadge.style.display = 'none'; _npBadgeLast = ''; return; }
+        if (!show) {
+            if (_npBadge.style.display !== 'none') _npBadge.style.display = 'none';
+            _npBadgeLast = '';
+            return;
+        }
         const key = (icon ? '1' : '0') + label;
         const changed = key !== _npBadgeLast;
         if (changed) {
             _npBadge.innerHTML = (icon ? _losslessSVG : '') + `<span>${label}</span>`;
             _npBadgeLast = key;
         }
-        _npBadge.style.display = 'inline-flex';
+        if (_npBadge.style.display !== 'inline-flex') _npBadge.style.display = 'inline-flex';
         if (changed) _alignBadge(); // offsetHeight/offsetTop read only on content change
     }
 
@@ -1455,11 +1484,22 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
         return `-${m}:${s.toString().padStart(2, '0')}`;
     }
 
+    function _fixRemainingTime() {
+        if (!_npBadge?.isConnected) return;
+        // Fix "--:--" remaining time for VLC tracks
+        const dur = window.MusicKit?.getInstance?.()?.currentPlaybackDuration;
+        if (dur > 0) {
+            const rem = _npBadge.parentNode?.querySelector?.('.time.remaining');
+            if (rem && rem.textContent === '--:--') rem.textContent = _fmtDur(dur);
+        }
+    }
+
     function _attach(scrubber) {
         if (document.getElementById('kapple-np-badge')) return;
         const sr = scrubber.shadowRoot;
         if (!sr) return;
 
+        _npBadgeLast = '';
         _npBadge = document.createElement('div');
         _npBadge.id = 'kapple-np-badge';
         _npBadge.style.cssText =
@@ -1490,19 +1530,25 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
         scrubber.style.position = 'relative';
         // Inject directly into shadow root so badge sits between timestamps
         sr.appendChild(_npBadge);
+        if (_srObs) { _srObs.disconnect(); _srObs = null; }
+        _srObs = new MutationObserver(() => {
+            if (!document.hidden) _fixRemainingTime();
+        });
+        _srObs.observe(sr, { childList: true, subtree: true, characterData: true });
         _syncBadge();
+        _fixRemainingTime();
     }
 
     function _check() {
-        if (_npBadge && !_npBadge.isConnected) _npBadge = null;
+        if (document.hidden) return;
+        if (_npBadge && !_npBadge.isConnected) {
+            _npBadge = null;
+            _npBadgeLast = '';
+            if (_srObs) { _srObs.disconnect(); _srObs = null; }
+        }
         if (_npBadge && _npBadge.isConnected) {
             _syncBadge();
-            // Fix "--:--" remaining time for VLC tracks
-            const dur = window.MusicKit?.getInstance?.()?.currentPlaybackDuration;
-            if (dur > 0) {
-                const rem = _npBadge.parentNode?.querySelector?.('.time.remaining');
-                if (rem && rem.textContent === '--:--') rem.textContent = _fmtDur(dur);
-            }
+            _fixRemainingTime();
             return;
         }
 
@@ -1512,8 +1558,9 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
         if (scrubber) _attach(scrubber);
     }
 
-    setInterval(_check, 300);
-    window._syncNpBadge = _syncBadge;
+    watchDomSettled(_check);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) _check(); });
+    window._syncNpBadge = _check;
 })();
 
 function deleteSession(id) {
@@ -4484,6 +4531,7 @@ function _resetPlaybackState() {
     _durationSec = 0;
     // Do NOT reset _losslessWaitDone here — it's a one-shot per DRM state change,
     // not per track. Resetting it would re-enable the 2.5 s wait on every skip.
+    _slStop();
     showQualityBadge(null);
 }
 
@@ -6557,11 +6605,40 @@ async function setup() {
     };
 
     // Fallback: MutationObserver catches dialogs that slip through (e.g. show() path).
-    new MutationObserver(() => {
-        if (!_inGotoWindow()) return;
+    // Handle direct <dialog> mutations synchronously and coalesce fallback queries to 1 rAF
+    // so virtual-list scrolling during playback doesn't querySelector on every mutation.
+    let _errDlgRaf = null;
+    const _checkErrorDialog = () => {
+        _errDlgRaf = null;
+        if (!_inGotoWindow() || document.hidden) return;
         const dlg = document.querySelector('dialog[data-testid="dialog"].error[open]');
         if (dlg) { dlg.close(); console.log('[Kapple Music] Closed spurious error dialog (goto window)'); }
-    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+    };
+    new MutationObserver((mutations) => {
+        if (!_inGotoWindow()) return;
+        for (const m of mutations) {
+            if (m.type === 'attributes') {
+                if (_isSpuriousDialog(m.target) && m.target.open) {
+                    m.target.close();
+                    console.log('[Kapple Music] Closed spurious error dialog (goto window)');
+                    return;
+                }
+                continue;
+            }
+            for (const node of m.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (_isSpuriousDialog(node)) {
+                    if (node.open) {
+                        node.close();
+                        console.log('[Kapple Music] Closed spurious error dialog (goto window)');
+                        return;
+                    }
+                } else if (!document.hidden && _errDlgRaf === null) {
+                    _errDlgRaf = requestAnimationFrame(_checkErrorDialog);
+                }
+            }
+        }
+    }).observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
 
     // Feature-detect native ALAC MSE support (Chromium 116+ / Electron 38+).
     // Wait for the engine's SSE snapshot instead of polling GET /api/v1/status.
@@ -8527,6 +8604,7 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
 //      the user types, before Svelte finishes rendering the suggestions node
 (function initSearchSuggestionsPortal() {
     let portaled = null;
+    let observedWrapper = null;
 
     function positionPortal(el) {
         const bar = document.querySelector('[class*="search-input-wrapper"]');
@@ -8540,7 +8618,8 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
     }
 
     function doPortal(sugg) {
-        if (portaled === sugg) return;
+        if (portaled && !portaled.isConnected) portaled = null;
+        if (portaled === sugg && portaled.parentNode === document.body) return;
         portaled = sugg;
         sugg.remove();
         positionPortal(sugg);
@@ -8550,6 +8629,7 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
     // Try to portal whatever suggestions exist inside the wrapper right now.
     // Returns true if portaled, false if not found yet.
     function tryScan() {
+        if (portaled && !portaled.isConnected) portaled = null;
         const bar = document.querySelector('[class*="search-input-wrapper"]');
         if (!bar) return false;
         const sugg = bar.querySelector('[class*="search-suggestions"]');
@@ -8558,27 +8638,21 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
         return true;
     }
 
-    // Synchronous MutationObserver — no rAF, fires before browser paint
+    // Synchronous MutationObserver scoped to the search wrapper — no rAF, fires
+    // before browser paint, and stays completely quiet during page scrolling.
     const observer = new MutationObserver(mutations => {
         for (const m of mutations) {
             for (const node of m.addedNodes) {
                 if (node.nodeType !== 1) continue;
                 const sugg = node.matches('[class*="search-suggestions"]') ? node
                     : node.querySelector('[class*="search-suggestions"]');
-                if (sugg && sugg.closest('[class*="search-input-wrapper"]')) {
+                if (sugg) {
                     doPortal(sugg);
                     return;
                 }
             }
-            for (const node of m.removedNodes) {
-                if (node.nodeType !== 1) continue;
-                const gone = node.matches('[class*="search-suggestions"]') ? node
-                    : node.querySelector('[class*="search-suggestions"]');
-                if (gone === portaled) portaled = null;
-            }
         }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
 
     // Wire input/focus listeners onto the search field so we poll immediately
     // on text change — Svelte renders suggestions a microtask after input fires,
@@ -8599,8 +8673,18 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
         input.addEventListener('focus', startPoll);
     }
 
-    // Attach to the search field now, and re-attach after SPA navigations
+    // Attach to the search field and wrapper now, and re-attach after SPA navigations
     function attachToSearchInput() {
+        if (portaled && !portaled.isConnected) portaled = null;
+        const bar = document.querySelector('[class*="search-input-wrapper"]');
+        if (bar !== observedWrapper) {
+            observer.disconnect();
+            observedWrapper = bar;
+            if (bar) {
+                observer.observe(bar, { childList: true, subtree: true });
+                tryScan();
+            }
+        }
         wireSearchInput(document.querySelector(
             '#search-input__text-field, [class*="search-input__text-field"]'
         ));
@@ -8610,7 +8694,10 @@ setup().catch(e => console.error('[Kapple Music Engine] setup:', e));
     // Re-wire whenever the DOM mutates (SPA page changes swap the input out)
     watchDomSettled(attachToSearchInput);
 
-    window.addEventListener('resize', () => { if (portaled) positionPortal(portaled); }, { passive: true });
+    window.addEventListener('resize', () => {
+        if (portaled && portaled.isConnected) positionPortal(portaled);
+        else portaled = null;
+    }, { passive: true });
 })();
 
 // ── Tracklist stats in detail header ─────────────────────────────────────────

@@ -714,9 +714,13 @@ function _findInNavStack(stack, cursor, href) {
         });
     }
 
+    let _lastSyncedNav = null;
+    let _lastSyncedCollapsed = null;
     function _syncSidebarDOM(collapsed) {
         const nav = document.querySelector('nav.navigation');
-        if (nav) {
+        if (nav && (nav !== _lastSyncedNav || collapsed !== _lastSyncedCollapsed || (collapsed && nav.style.display !== 'none'))) {
+            _lastSyncedNav = nav;
+            _lastSyncedCollapsed = collapsed;
             if (collapsed) {
                 nav.style.setProperty('display', 'none', 'important');
                 nav.style.setProperty('pointer-events', 'none', 'important');
@@ -733,10 +737,13 @@ function _findInNavStack(stack, cursor, href) {
         }
         if (floatingNav) {
             const isFS = document.body ? (document.body.classList.contains('kapple-fullscreen') || document.body.hasAttribute('data-kapple-fullscreen')) : false;
-            if (collapsed && !isFS) {
-                floatingNav.style.setProperty('display', 'flex', 'important');
-            } else {
-                floatingNav.style.setProperty('display', 'none', 'important');
+            const wantDisplay = (collapsed && !isFS) ? 'flex' : 'none';
+            if (floatingNav.style.display !== wantDisplay) {
+                if (collapsed && !isFS) {
+                    floatingNav.style.setProperty('display', 'flex', 'important');
+                } else {
+                    floatingNav.style.setProperty('display', 'none', 'important');
+                }
             }
         }
     }
@@ -834,6 +841,7 @@ function _findInNavStack(stack, cursor, href) {
     else navWatcher.observe(document.documentElement, { childList: true, subtree: true });
 
     const checkFullscreenState = () => {
+        if (document.hidden) return;
         let isFS = Boolean(document.fullscreenElement);
 
         if (!isFS) {
@@ -861,7 +869,7 @@ function _findInNavStack(stack, cursor, href) {
             }
         }
 
-        if (!isFS && typeof document.elementsFromPoint === 'function') {
+        if (!isFS && typeof document.elementsFromPoint === 'function' && document.querySelector('amp-playback-controls-exit')) {
             const els = document.elementsFromPoint(24, 24);
             for (const el of els) {
                 if (el.closest && (el.closest('#kapple-sidebar-floating-nav') || el.closest('#kapple-nav-buttons') || el.closest('nav.navigation'))) continue;
@@ -879,28 +887,62 @@ function _findInNavStack(stack, cursor, href) {
         }
 
         if (document.body) {
-            document.body.classList.toggle('kapple-fullscreen', isFS);
-            if (isFS) {
+            if (document.body.classList.contains('kapple-fullscreen') !== isFS) {
+                document.body.classList.toggle('kapple-fullscreen', isFS);
+            }
+            const hasAttr = document.body.hasAttribute('data-kapple-fullscreen');
+            if (isFS && !hasAttr) {
                 document.body.setAttribute('data-kapple-fullscreen', 'true');
-            } else {
+            } else if (!isFS && hasAttr) {
                 document.body.removeAttribute('data-kapple-fullscreen');
             }
         }
 
         if (floatingNav) {
             const collapsed = document.body ? document.body.classList.contains('kapple-sidebar-collapsed') : false;
-            if (isFS || !collapsed) {
-                floatingNav.style.setProperty('display', 'none', 'important');
-            } else {
-                floatingNav.style.setProperty('display', 'flex', 'important');
+            const wantDisplay = (isFS || !collapsed) ? 'none' : 'flex';
+            if (floatingNav.style.display !== wantDisplay) {
+                if (isFS || !collapsed) {
+                    floatingNav.style.setProperty('display', 'none', 'important');
+                } else {
+                    floatingNav.style.setProperty('display', 'flex', 'important');
+                }
             }
         }
     };
-    document.addEventListener('fullscreenchange', checkFullscreenState);
-    window.addEventListener('resize', checkFullscreenState);
 
-    // Re-attach if SPA navigation removes and recreates the nav element
-    new MutationObserver(() => {
+    let _navSyncRaf = null;
+    let _watchedAwkRoot = null;
+    let _awkObs = null;
+    let _watchedLyricsModal = null;
+    let _lyricsModalObs = null;
+
+    const _watchDynamicOverlays = () => {
+        const awk = document.querySelector('apple-music-video-player')?.shadowRoot || null;
+        if (awk !== _watchedAwkRoot) {
+            if (_awkObs) { _awkObs.disconnect(); _awkObs = null; }
+            _watchedAwkRoot = awk;
+            if (awk) {
+                _awkObs = new MutationObserver(_scheduleNavSync);
+                _awkObs.observe(awk, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+            }
+        }
+        const lyricsModal = document.querySelector('[data-testid="lyrics-fullscreen-modal"]');
+        if (lyricsModal !== _watchedLyricsModal) {
+            if (_lyricsModalObs) { _lyricsModalObs.disconnect(); _lyricsModalObs = null; }
+            if (_watchedLyricsModal) _watchedLyricsModal.removeEventListener('transitionend', _scheduleNavSync);
+            _watchedLyricsModal = lyricsModal;
+            if (lyricsModal) {
+                _lyricsModalObs = new MutationObserver(_scheduleNavSync);
+                _lyricsModalObs.observe(lyricsModal, { attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'] });
+                lyricsModal.addEventListener('transitionend', _scheduleNavSync);
+            }
+        }
+    };
+
+    const _runNavSync = () => {
+        _navSyncRaf = null;
+        if (document.hidden) return;
         if (!document.getElementById('kapple-nav-buttons') && !document.getElementById('adam-nav-buttons')) attach();
         if (document.body && (!floatingNav.isConnected || !document.getElementById('kapple-sidebar-floating-nav'))) {
             document.body.appendChild(floatingNav);
@@ -908,9 +950,24 @@ function _findInNavStack(stack, cursor, href) {
         if (document.adoptedStyleSheets && !document.adoptedStyleSheets.includes(sheet)) {
             document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
         }
+        _watchDynamicOverlays();
+        checkFullscreenState();
         const collapsed = document.body ? document.body.classList.contains('kapple-sidebar-collapsed') : false;
         _syncSidebarDOM(collapsed);
-        checkFullscreenState();
-    }).observe(document.documentElement, { childList: true, subtree: true });
-    setInterval(checkFullscreenState, 500);
+    };
+
+    const _scheduleNavSync = () => {
+        if (document.hidden || _navSyncRaf !== null) return;
+        _navSyncRaf = requestAnimationFrame(_runNavSync);
+    };
+
+    document.addEventListener('fullscreenchange', checkFullscreenState);
+    window.addEventListener('resize', _scheduleNavSync);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) _scheduleNavSync();
+    });
+
+    // Re-attach if SPA navigation removes and recreates the nav element (coalesced to 1 rAF)
+    new MutationObserver(_scheduleNavSync).observe(document.documentElement, { childList: true, subtree: true });
+    _scheduleNavSync();
 })();

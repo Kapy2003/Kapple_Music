@@ -142,6 +142,7 @@ func (s *APIServer) handleCreatePlayback(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.setToken(token)
+	s.bootstrapWebToken(req.MUT)
 
 	// Use a pre-warmed session if the prefetch scheduler already opened one
 	// for this asset at the matching quality tier. This skips the webplayback

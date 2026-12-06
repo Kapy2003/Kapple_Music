@@ -24,14 +24,27 @@ export function drmURL(base, endpoint) {
 
 const musicKitStorefronts = new WeakMap();
 
+function musicKitAuthorized(mk) {
+    return mk?.isAuthorized || mk?.authorizationStatus === 3;
+}
+
+function storefrontCode(value) {
+    return typeof value === 'string' && /^[a-z]{2}$/i.test(value) ? value.toLowerCase() : '';
+}
+
 export function musicKitSession(mk) {
-    const musicUserToken = (mk?.isAuthorized || mk?.authorizationStatus === 3) ? mk.musicUserToken || '' : '';
+    const musicUserToken = musicKitAuthorized(mk) ? mk.musicUserToken || '' : '';
     const account = musicKitStorefronts.get(mk);
     const storefront = account?.token === musicUserToken ? account.storefront : '';
     return { musicUserToken, storefront, developerToken: mk?.developerToken || '' };
 }
 
-export async function resolveMusicKitStorefront(mk) {
+export function musicKitPlaybackStorefront(mk) {
+    const { storefront } = musicKitSession(mk);
+    return storefront || (musicKitAuthorized(mk) ? storefrontCode(mk.storefrontId) : '');
+}
+
+export async function resolveMusicKitStorefront(mk, onVerified) {
     const { musicUserToken } = musicKitSession(mk);
     if (!musicUserToken) {
         musicKitStorefronts.delete(mk);
@@ -47,8 +60,8 @@ export async function resolveMusicKitStorefront(mk) {
         .then(() => mk.api.music('/v1/me/storefront'))
         .then(result => {
             if (musicKitStorefronts.get(mk) !== account || musicKitSession(mk).musicUserToken !== musicUserToken) return '';
-            const country = result?.data?.data?.[0]?.id;
-            if (typeof country === 'string' && /^[a-z]{2}$/i.test(country)) account.storefront = country.toLowerCase();
+            account.storefront = storefrontCode(result?.data?.data?.[0]?.id);
+            if (account.storefront) onVerified?.();
             return account.storefront;
         })
         .catch(() => '')

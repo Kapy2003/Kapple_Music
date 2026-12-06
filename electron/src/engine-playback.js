@@ -21,7 +21,7 @@ import { mp4FirstDecodeSeconds } from './engine/mp4base.js';
 import { GLASS, cleanBlur, sidebarOpacityControl, navColorWithAlphaVar } from './engine/sidebar-glass.js';
 import { extractItemId as _extractItemId, isVideoType as _isVideoType, extractItemType as _extractItemType } from './engine/catalog.js';
 import { extractPalette as _extractPalette, paletteRoles as _paletteRoles, rgbToHsl as _rgbToHsl } from './engine/artpalette.js';
-import { accountSignedIn, musicKitSession, resolveMusicKitStorefront } from './engine/auth.js';
+import { accountSignedIn, musicKitPlaybackStorefront, musicKitSession, resolveMusicKitStorefront } from './engine/auth.js';
 import { createTransportController } from './engine/transport.js';
 import { installTransportControls } from './engine/transport-controls.js';
 import { playbackMode, leaveLossless } from './engine/handoff.js';
@@ -1066,6 +1066,19 @@ function waitForMusicKit() {
 function getMUT() {
     const c = document.cookie.split(';').find(s => s.trim().startsWith('media-user-token='));
     return c ? decodeURIComponent(c.trim().slice('media-user-token='.length)) : '';
+}
+
+let _libraryTokenPush = Promise.resolve();
+function _postLibraryTokens(mk) {
+    _libraryTokenPush = _libraryTokenPush.then(() => fetch(ENGINE + '/api/v1/library/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(musicKitSession(mk))
+    })).catch(() => {});
+}
+
+function _refreshMusicKitStorefront(mk) {
+    void resolveMusicKitStorefront(mk, () => _postLibraryTokens(mk));
 }
 
 // ── Duration bridge ───────────────────────────────────────────────────────────
@@ -4149,7 +4162,7 @@ async function _hoverPrewarmById(adamId, isVideo = false) {
     if (_hoverSessions.has(adamId) || _hoverInflight.has(adamId)) return;
     _hoverInflight.add(adamId);
     try {
-        const { storefront: sf } = musicKitSession(mk);
+        const sf = musicKitPlaybackStorefront(mk);
         const lossless = !isVideo && _engineCaps.lossless && _streamingQuality !== 'high-quality';
         const atmos = !isVideo && _atmosEnabled && Boolean(_engineCaps.atmos);
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
@@ -4246,7 +4259,7 @@ async function _prewarmNextAlac() {
     const t0 = performance.now();
 
     try {
-        const { storefront: sf } = musicKitSession(mk);
+        const sf = musicKitPlaybackStorefront(mk);
         const atmos = _atmosEnabled && Boolean(_engineCaps.atmos);
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
@@ -4326,7 +4339,7 @@ async function _prewarmNextAac() {
     console.log(`[Kapple Music Gapless AAC] opening session for "${nextName}" (${nextAdamId})`);
     const t0 = performance.now();
     try {
-        const { storefront: sf } = musicKitSession(mk);
+        const sf = musicKitPlaybackStorefront(mk);
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4367,7 +4380,7 @@ async function _prewarmNextMv() {
     console.log(`[Kapple Music Gapless MV] opening session for "${nextName}" (${nextAdamId})`);
     const t0 = performance.now();
     try {
-        const { storefront: sf } = musicKitSession(mk);
+        const sf = musicKitPlaybackStorefront(mk);
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4970,13 +4983,14 @@ async function _triggerDirectPlay(adamId, mk) {
     const t0 = performance.now();
     console.log(`[Kapple Music DirectPlay] → ${adamId} (pre-NPIDF fast path)`);
 
-    await Promise.all([resolveMusicKitStorefront(mk), waitForLossless(T().losslessWait)]);
+    _refreshMusicKitStorefront(mk);
+    await waitForLossless(T().losslessWait);
     if (genStale(myGen)) return;
     // CDN gate stays open here so MK's concurrent setQueue can set audio.src=CDN and fire NPIDF.
     // We close it below, just before _setupMSEPath takes over the audio element.
 
     try {
-        const { storefront: sf } = musicKitSession(mk);
+        const sf = musicKitPlaybackStorefront(mk);
         const losslessWanted = _engineCaps.lossless && _streamingQuality !== 'high-quality';
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
@@ -5154,11 +5168,12 @@ async function handleTrackChange(mk) {
 
     // Wait for DRM to report lossless capability before opening the session.
     // Timeout scales with power mode: throttled CPUs need more time for DRM to report in.
-    await Promise.all([resolveMusicKitStorefront(mk), waitForLossless(T().losslessWait)]);
+    _refreshMusicKitStorefront(mk);
+    await waitForLossless(T().losslessWait);
     if (genStale(myGen)) return;
 
     try {
-        const { storefront: sf } = musicKitSession(mk);
+        const sf = musicKitPlaybackStorefront(mk);
         _htcDiscardStalePrewarms(adamId, sf);
         const sess = await _resolveSession(item, adamId, sf, mk);
 
@@ -6645,19 +6660,9 @@ async function setup() {
 
     // Keep the token and account storefront in sync across sign-in, sign-out,
     // storefront updates and engine restarts. Serialize posts in event order.
-    let libraryTokenPush = Promise.resolve();
-    const _postLibraryTokens = () => {
-        libraryTokenPush = libraryTokenPush.then(() => fetch(ENGINE + '/api/v1/library/token', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(musicKitSession(mk))
-        })).catch(() => {});
-    };
     const _pushLibraryTokens = () => {
-        _postLibraryTokens();
-        if (!musicKitSession(mk).storefront) {
-            resolveMusicKitStorefront(mk).then(sf => { if (sf) _postLibraryTokens(); });
-        }
+        _postLibraryTokens(mk);
+        _refreshMusicKitStorefront(mk);
     };
     _pushLibraryTokens();
     window._adamEngine?.on('sse.open', _pushLibraryTokens);
@@ -9050,7 +9055,8 @@ window.kappleClearSession = function () {
 window.kappleStartSession = async function (adamId, sf) {
     const mk = _mkInstance;
     if (!mk) { console.warn('[Kapple Music] adamStartSession: no MK instance'); return null; }
-    const storefront = sf ?? await resolveMusicKitStorefront(mk);
+    if (sf == null) _refreshMusicKitStorefront(mk);
+    const storefront = sf ?? musicKitPlaybackStorefront(mk);
     const losslessWanted = _engineCaps.lossless && _streamingQuality !== 'high-quality';
     console.log(`[Kapple Music] adamStartSession adamId=${adamId} sf=${storefront} lossless=${losslessWanted}`);
     const r = await fetch(`${ENGINE}/api/v1/playback`, {

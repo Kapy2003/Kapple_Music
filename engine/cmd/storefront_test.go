@@ -18,6 +18,7 @@ import (
 	"engine/core/playback"
 	"engine/core/prefetch"
 	"engine/internal/ring"
+	"engine/utils/ampapi"
 )
 
 type storefrontCatalogTransport func(*http.Request) (*http.Response, error)
@@ -52,8 +53,9 @@ func TestWebAccountStorefrontRouting(t *testing.T) {
 	provider := make(storefrontProvider, 4)
 	done := make(chan prefetch.Event, 4)
 	epoch := newEpochManager()
+	dir := t.TempDir()
 	s := &APIServer{
-		session:     drm.NewSessionManager(t.TempDir()),
+		session:     drm.NewSessionManager(dir),
 		pm:          playback.NewWithProvider(provider),
 		openLatency: ring.New(10),
 		openCB:      newCircuitBreaker(3, time.Minute),
@@ -124,6 +126,19 @@ func TestWebAccountStorefrontRouting(t *testing.T) {
 		}
 	}
 
+	var headers http.Header
+	fakeApple(t, http.StatusOK, `{"data":[]}`, &headers, nil)
+	w := storefrontRequest(s.handleCreatePlayback, http.MethodPost, "/api/v1/playback",
+		`{"assetId":"cold","storefront":"in","token":"dev","mediaUserToken":"cold-start"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("cold-start playback returned %d: %s", w.Code, w.Body)
+	}
+	checkProvider("in", "cold-start")
+	w = storefrontRequest(s.recommendationsHandler(ampapi.KindRecommendations), http.MethodGet, "/api/v1/recommendations", "")
+	if w.Code != http.StatusOK || headers.Get("Music-User-Token") != "cold-start" {
+		t.Fatalf("cold-start recommendations returned %d: %s", w.Code, w.Body)
+	}
+
 	handoff(`{"developerToken":"dev","musicUserToken":"india","storefront":"IN"}`, http.StatusOK)
 	catalog("", "/v1/catalog/in/artists/123")
 	catalog("?sf=JP", "/v1/catalog/jp/artists/123")
@@ -138,6 +153,12 @@ func TestWebAccountStorefrontRouting(t *testing.T) {
 	checkProvider("in", "india")
 	handoff(`{"musicUserToken":"britain","storefront":"GB"}`, http.StatusOK)
 	handoff(`{"musicUserToken":"invalid","storefront":"../us"}`, http.StatusBadRequest)
+	w = storefrontRequest(s.handleCreatePlayback, http.MethodPost, "/api/v1/playback",
+		`{"assetId":"explicit","storefront":"in","mediaUserToken":"old-account"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("playback with request credentials returned %d: %s", w.Code, w.Body)
+	}
+	checkProvider("in", "old-account")
 	catalog("", "/v1/catalog/gb/artists/123")
 	open("456", "gb")
 	checkProvider("gb", "britain")
@@ -146,10 +167,16 @@ func TestWebAccountStorefrontRouting(t *testing.T) {
 	handoff(`{"musicUserToken":"another-account"}`, http.StatusOK)
 	catalog("", "/v1/catalog/ca/artists/123")
 	warm("789", http.StatusNoContent)
-	w := storefrontRequest(s.handleCreatePlayback, http.MethodPost, "/api/v1/playback", `{"assetId":"789"}`)
+	w = storefrontRequest(s.handleCreatePlayback, http.MethodPost, "/api/v1/playback", `{"assetId":"789"}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "storefront unavailable") {
 		t.Fatalf("regionless playback returned %d: %s", w.Code, w.Body)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "STOREFRONT_ID"), []byte("143467-2,31\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open("native-fallback", "143467")
+	checkProvider("143467", "another-account")
+
 	handoff(`{"musicUserToken":"","storefront":"gb"}`, http.StatusOK)
 	if mut, sf := s.webSessionTokens(); mut != "" || sf != "" {
 		t.Fatalf("cleared web session still has token %q or storefront %q", mut, sf)
@@ -185,5 +212,5 @@ func TestNativeAndConfiguredCatalogStorefront(t *testing.T) {
 	s.setWebSession("india", "in")
 	catalog("in", http.StatusOK)
 	s.setWebSession("another-account", "")
-	catalog("", http.StatusBadRequest)
+	catalog("143467", http.StatusOK)
 }

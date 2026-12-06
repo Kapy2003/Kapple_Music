@@ -487,6 +487,7 @@ type APIServer struct {
 	mkTokenMu         sync.RWMutex
 	mkMusicToken      string // MusicKit JS Music-User-Token (web auth, not Android DRM)
 	mkStorefront      string
+	mkHandoffReceived bool
 	catalogStorefront string
 
 	// Observability
@@ -1048,18 +1049,17 @@ func (s *APIServer) mediaUserToken() string {
 	return ""
 }
 
-// accountSession reads the token and routing storefront from the same source.
-// A signed-in web session can coexist with files from a different native account.
+// accountSession prefers web credentials and fills missing values from the native session.
 func (s *APIServer) accountSession() (mut, storefront string) {
-	if mut, storefront = s.webSessionTokens(); mut != "" {
+	if mut, storefront = s.webSessionTokens(); storefront != "" || s.session == nil {
 		return mut, storefront
 	}
-	if s.session != nil {
-		var nativeSF string
-		mut, nativeSF = s.session.NativeSessionTokens()
-		if sf := drm.NormalizeStorefrontID(nativeSF); mut != "" && routingStorefrontRe.MatchString(sf) {
-			storefront = strings.ToLower(sf)
-		}
+	nativeMUT, nativeSF := s.session.NativeSessionTokens()
+	if mut == "" {
+		mut = nativeMUT
+	}
+	if sf := drm.NormalizeStorefrontID(nativeSF); mut != "" && routingStorefrontRe.MatchString(sf) {
+		storefront = strings.ToLower(sf)
 	}
 	return mut, storefront
 }
@@ -1108,11 +1108,30 @@ func (s *APIServer) setWebSession(tok, sf string) {
 	}
 	s.mkTokenMu.Lock()
 	changed := s.mkMusicToken != tok
+	s.mkHandoffReceived = true
 	s.mkMusicToken = tok
 	s.mkStorefront = sf
 	s.mkTokenMu.Unlock()
 	if changed && tok != "" && s.dm != nil {
 		s.dm.NoteWebSession() // reports the session and starts the DRM backend if it is not running
+	}
+}
+
+// bootstrapWebToken lets library clients use explicit playback credentials during startup.
+// The renderer's first handoff takes ownership of the account, including sign-out.
+func (s *APIServer) bootstrapWebToken(tok string) {
+	if tok == "" {
+		return
+	}
+	s.mkTokenMu.Lock()
+	if s.mkHandoffReceived || s.mkMusicToken == tok {
+		s.mkTokenMu.Unlock()
+		return
+	}
+	s.mkMusicToken = tok
+	s.mkTokenMu.Unlock()
+	if s.dm != nil {
+		s.dm.NoteWebSession()
 	}
 }
 

@@ -600,10 +600,9 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 	s.session = drmSession
 	s.drmReady = drmBackend != nil
 	if s.dm != nil {
-		// The web player's token counts as the account: no separate DRM sign-in exists.
+		// The web player's token supplies credentials for the web/AAC path.
 		s.dm.SetWebSession(s.webSessionTokens)
-		// Supply the MUT source so NoteWebSession can write MUSIC_TOKEN and retry
-		// hybris FairPlay init when the backend started before the page loaded.
+		// A web session notification can trigger a retry of the saved native account.
 		s.dm.SetMUTSource(s.musicUserToken)
 	}
 	s.sessionDir = drmBaseDir

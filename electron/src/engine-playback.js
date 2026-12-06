@@ -9881,13 +9881,14 @@ window.kappleGetQueueInfo = function () {
             const procLoading = proc === 'starting' || !d;
             const fp = st.fairplay ?? (d ? 'unknown' : 'waiting');
             const fpOk = fp === 'ready';
-            const fpLoading = fp === 'unknown' && procLoading;
+            const fpLoading = fp === 'initializing' || (fp === 'unknown' && procLoading);
             const cbcs = d?.capabilities?.cbcs === true;
             const sessOk = cbcs || fpOk;
             const sessLoading = !sessOk && procLoading;
 
             const fpStatusOk = fpOk ? true : (fp === 'unknown' && procOk ? 'idle' : false);
-            const fpText = fpOk ? 'ready' : (fp === 'unknown' && procOk ? 'not activated' : fp);
+            const fpText = fpOk ? 'ready' : ((fp === 'initializing' || fp === 'failed') && d?.message
+                ? d.message : (fp === 'unknown' && procOk ? 'not activated' : fp));
             const sessStatusOk = sessOk ? true : (procOk ? 'idle' : false);
             const sessText = cbcs ? 'active (cbcs)' : fpOk ? 'valid' : (d ? (procOk ? 'not activated' : 'none') : 'waiting');
 

@@ -313,6 +313,10 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
     }
 
     function onSnapshot(snap) {
+        if (busy && snap?.state?.fairplay === 'initializing' && snap.message) {
+            setMessage(snap.message);
+            return;
+        }
         const action = promptAction(snap, { open: view !== null, view, submittedId, dismissedId });
         if (snap?.challenge?.type === 'two_factor') challengeId = snap.challenge.id ?? null;
         switch (action) {

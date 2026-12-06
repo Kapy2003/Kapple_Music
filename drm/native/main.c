@@ -83,6 +83,7 @@ static inline int hybris_windows_setenv(const char *name, const char *value,
 #include "music_token_request.h"
 #include "subscription_status.h"
 #include "dobby.h"
+#include "session_files.h"
 
 struct shared_ptr apInf;
 uint8_t leaseMgr[16];
@@ -97,6 +98,8 @@ size_t amPasswordLen;
 char g_last_auth_error[256];
 /* Set when the host gave no verification code (the user cancelled or the wait ran out). */
 static int g_auth_cancelled;
+/* An account cannot be silently renewed if Apple requires a password. */
+static int g_auth_needs_credentials;
 /* Title and text of the last dialog Apple raised during the sign-in ("Forgot Your Password?: ..."). */
 static char g_last_dialog[384];
 struct shared_ptr g_GUID;
@@ -347,6 +350,10 @@ static void __attribute__((sysv_abi)) credentialHandler(struct shared_ptr *credR
          * or ask for a code nobody expects; cancel and let the host show its own sign-in. */
         fprintf(stderr, "[.] credentialHandler: no sign-in in progress, cancelling the request\n");
         cancelled = 1;
+        if (need2FA)
+            g_auth_cancelled = 1;
+        else
+            g_auth_needs_credentials = 1;
     }
     if (!cancelled && amPasswordLen && strlen(amPassword) > amPasswordLen)
         amPassword[amPasswordLen] = '\0';
@@ -570,10 +577,11 @@ extern int   is_recovery_active(void);
 /* Returns current RecoveryState as int: 0=Running 1=Scheduled 2=Refreshing 3=Failed */
 extern int   get_recovery_state(void);
 
-uint8_t login(struct shared_ptr reqCtx) {
+static int run_authentication(struct shared_ptr reqCtx) {
     DRM_DEBUG("[+] logging in...\n");
     g_last_auth_error[0] = '\0';
     g_auth_cancelled = 0;
+    g_auth_needs_credentials = 0;
     g_last_dialog[0] = '\0';
     struct shared_ptr flow;
     _ZNSt6__ndk110shared_ptrIN17storeservicescore16AuthenticateFlowEE11make_sharedIJRNS0_INS1_14RequestContextEEEEEES3_DpOT_(
@@ -582,8 +590,10 @@ uint8_t login(struct shared_ptr reqCtx) {
     struct shared_ptr *resp =
         _ZNK17storeservicescore16AuthenticateFlow8responseEv(flow.obj);
     if (resp == NULL || resp->obj == NULL) {
+        if (g_auth_cancelled) return DRM_INIT_CANCELLED;
+        if (g_auth_needs_credentials) return DRM_INIT_INVALID_ACCOUNT;
         snprintf(g_last_auth_error, sizeof(g_last_auth_error), "Apple did not answer the sign-in request");
-        return 0;
+        return DRM_INIT_FAILED;
     }
     const int respType =
         _ZNK17storeservicescore20AuthenticateResponse12responseTypeEv(
@@ -618,15 +628,12 @@ uint8_t login(struct shared_ptr reqCtx) {
                 snprintf(g_last_auth_error, sizeof(g_last_auth_error), "Apple rejected the sign-in");
         }
     }
-    if (g_auth_cancelled && respType != 6)
+    if (respType == 6) return DRM_INIT_OK;
+    if (g_auth_cancelled) {
         snprintf(g_last_auth_error, sizeof(g_last_auth_error), "Sign-in cancelled");
-    if (respType == 6) {
-        /* Only a successful sign-in replaces the old tokens: a wrong password must not sign the
-         * existing session out. */
-        remove(strcat_b(args_info.base_dir_arg, "/STOREFRONT_ID"));
-        remove(strcat_b(args_info.base_dir_arg, "/MUSIC_TOKEN"));
+        return DRM_INIT_CANCELLED;
     }
-    return respType == 6;
+    return g_auth_needs_credentials ? DRM_INIT_INVALID_ACCOUNT : DRM_INIT_FAILED;
     // struct shared_ptr subStatMgr;
     // _ZN20androidstoreservices30SVSubscriptionStatusMgrFactory6createEv(&subStatMgr);
     // struct shared_ptr data;
@@ -634,6 +641,39 @@ uint8_t login(struct shared_ptr reqCtx) {
     // _ZN20androidstoreservices27SVSubscriptionStatusMgrImpl33checkSubscriptionStatusFromSourceERKNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEEERKNS_23SVSubscriptionStatusMgr26SVSubscriptionStatusSourceE(&data,
     // subStatMgr.obj, &reqCtx, &method);
     // return 1;
+}
+
+static int session_write_error(void)
+{
+    perror("[drm] save session files");
+    snprintf(g_last_auth_error, sizeof(g_last_auth_error), "Could not save the Apple Music session to disk.");
+    return DRM_INIT_PERSISTENCE;
+}
+
+int authenticate_account(struct shared_ptr ctx)
+{
+    const char *dir = args_info.base_dir_arg;
+    if (!amUsername || !dir) return run_authentication(ctx);
+
+    /* Hide the old tokens before Apple can change the account in mpl_db. If
+     * authentication fails, restore the marker for the previous session. */
+    enum session_marker previous = read_session_marker(dir);
+    if (previous == SESSION_MARKER_ERROR || set_session_marker(dir, DRM_SESSION_PENDING) != 0)
+        return session_write_error();
+
+    int rc = run_authentication(ctx);
+    if (rc == DRM_INIT_OK) return rc;
+
+    if (previous == SESSION_MARKER_ABSENT) {
+        char path[2048];
+        if (session_file_path(path, sizeof(path), dir, DRM_SESSION_MARKER) != 0 ||
+            (remove(path) != 0 && errno != ENOENT))
+            return session_write_error();
+    } else if (previous != SESSION_MARKER_PENDING) {
+        const char *state = previous == SESSION_MARKER_READY ? "1" : DRM_SESSION_INVALID;
+        if (set_session_marker(dir, state) != 0) return session_write_error();
+    }
+    return rc;
 }
 
 static inline uint8_t readfull(const int connfd, void *const buf,
@@ -1940,13 +1980,6 @@ char* get_account_storefront_id(struct shared_ptr reqCtx) {
     return NULL;
 }
 
-void write_storefront_id(void) {
-    FILE *fp = fopen(strcat_b(args_info.base_dir_arg, "/STOREFRONT_ID"), "w");
-    DRM_DEBUG("[+] StoreFront ID: %s\n", g_storefront_id);
-    fprintf(fp, "%s", g_storefront_id);
-    fclose(fp);
-}
-
 char *get_guid() {
     char *ret[2];
     _ZN17storeservicescore10DeviceGUID4guidEv(ret, g_GUID.obj);
@@ -2002,14 +2035,16 @@ char *get_music_user_token(char *guid, char *authToken, struct shared_ptr reqCtx
     _ZN17storeservicescore10URLRequestC2ERKNSt6__ndk110shared_ptrIN13mediaplatform11HTTPMessageEEERKNS2_INS_14RequestContextEEE(urlRequest, &httpMessage, &reqCtx);
     _ZN17storeservicescore10URLRequest3runEv(urlRequest);
     struct shared_ptr *err = _ZNK17storeservicescore10URLRequest5errorEv(urlRequest);
-    if (err->obj != NULL) {
+    if (err && err->obj != NULL) {
         int code = store_error_code(err->obj);
         const char *what = _ZNK17storeservicescore19StoreErrorCondition4whatEv(err->obj);
         fprintf(stderr, "[!] createMusicToken error: code=%d, message=%s\n", code, what ? what : "none");
         return NULL;
     }
     struct shared_ptr *urlResp = _ZNK17storeservicescore10URLRequest8responseEv(urlRequest);
+    if (!urlResp || !urlResp->obj) return NULL;
     struct shared_ptr *resp = _ZNK17storeservicescore11URLResponse18underlyingResponseEv(urlResp->obj);
+    if (!resp || !resp->obj) return NULL;
     void *http_message_obj = resp->obj;
     void* data_ptr = *(void**)((char*)http_message_obj + 48);
     char *respBody = data_ptr ? _ZNK13mediaplatform4Data5bytesEv(data_ptr) : NULL;
@@ -2022,9 +2057,11 @@ char *get_music_user_token(char *guid, char *authToken, struct shared_ptr reqCtx
         fprintf(stderr, "[!] createMusicToken failed: %s (%s)\n",
                 err_desc ? err_desc : "unknown error",
                 err_code ? err_code : "?");
+        cJSON_Delete(json);
         return NULL;
     }
     char *result = strdup(token);
+    cJSON_Delete(json);
     return result;
 }
 
@@ -2050,36 +2087,48 @@ char* get_dev_token(struct shared_ptr reqCtx) {
     _ZN17storeservicescore10URLRequest19setRequestParameterERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_(urlRequest, &versionName, &versionValue);
     _ZN17storeservicescore10URLRequest3runEv(urlRequest);
     struct shared_ptr *err = _ZNK17storeservicescore10URLRequest5errorEv(urlRequest);
-    if (err->obj != NULL) {
+    if (err && err->obj != NULL) {
         int code = store_error_code(err->obj);
         const char *what = _ZNK17storeservicescore19StoreErrorCondition4whatEv(err->obj);
         fprintf(stderr, "[!] devToken error: code=%d, message=%s\n", code, what ? what : "none");
         return NULL;
     }
     struct shared_ptr *urlResp = _ZNK17storeservicescore10URLRequest8responseEv(urlRequest);
+    if (!urlResp || !urlResp->obj) return NULL;
     struct shared_ptr *resp = _ZNK17storeservicescore11URLResponse18underlyingResponseEv(urlResp->obj);
+    if (!resp || !resp->obj) return NULL;
     void *http_message_obj = resp->obj;
     void** data_ptr_location = (void**)((char*)http_message_obj + 48);
     void* data_ptr = *data_ptr_location;
+    if (!data_ptr) return NULL;
     char *respBody = _ZNK13mediaplatform4Data5bytesEv(data_ptr);
     cJSON *json = cJSON_Parse(respBody);
     cJSON *token_obj = cJSON_GetObjectItemCaseSensitive(json, "token");
     char *token = cJSON_GetStringValue(token_obj);
     if (token == NULL) {
         fprintf(stderr, "[!] devToken error: token field missing in response\n");
+        cJSON_Delete(json);
         return NULL;
     }
     char *result = strdup(token);
+    cJSON_Delete(json);
     return result;
 }
 
-void write_music_token(void) {
-    if (!g_music_token || !g_music_token[0]) return;
-    FILE *fp = fopen(strcat_b(args_info.base_dir_arg, "/MUSIC_TOKEN"), "w");
-    if (!fp) { perror("[!] write_music_token: fopen"); return; }
-    DRM_DEBUG("[+] Music-Token: %.14s...\n", g_music_token);
-    fprintf(fp, "%s", g_music_token);
-    fclose(fp);
+int save_account_tokens(const char *dir, const char *storefront, const char *music_token) {
+    struct staged_session_file sf = {0}, mt = {0};
+    /* Stage both replacements before touching either published file. The
+     * pending marker hides the pair until the caller publishes readiness. */
+    if (stage_session_file(&sf, dir, "STOREFRONT_ID", storefront) == 0 &&
+        stage_session_file(&mt, dir, "MUSIC_TOKEN", music_token) == 0 &&
+        set_session_marker(dir, DRM_SESSION_PENDING) == 0 &&
+        commit_session_file(&sf) == 0 && commit_session_file(&mt) == 0)
+        return DRM_INIT_OK;
+
+    int rc = session_write_error();
+    discard_session_file(&sf);
+    discard_session_file(&mt);
+    return rc;
 }
 
 int offline_available() {
@@ -2124,7 +2173,7 @@ int main(int argc, char *argv[]) {
         amUsername = strtok(args_info.login_arg, ":");
         amPassword = strtok(NULL, ":");
     }
-    if (args_info.login_given && !login(reqCtx)) {
+    if (args_info.login_given && authenticate_account(reqCtx) != DRM_INIT_OK) {
         fprintf(stderr, "[!] login failed\n");
         write_drm_state("FAILED");
         return EXIT_FAILURE;
@@ -2168,33 +2217,20 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
     g_music_token = get_music_user_token(get_guid(), g_dev_token, reqCtx);
-    if (g_music_token == NULL) {
-        // [qemu-wl] refresh failed (e.g. expired session); fall back to cached MUSIC_TOKEN
-        fprintf(stderr, "[!] failed to get music token (refresh); trying cached MUSIC_TOKEN\n");
-        FILE *tf = fopen(strcat_b(args_info.base_dir_arg, "/MUSIC_TOKEN"), "r");
-        if (tf != NULL) {
-            char tbuf[256];
-            size_t n = fread(tbuf, 1, sizeof(tbuf) - 1, tf);
-            fclose(tf);
-            tbuf[n] = '\0';
-            char *s = tbuf;
-            while (*s == ' ' || *s == '\n' || *s == '\r') s++;
-            if (*s != '\0') {
-                g_music_token = strdup(s);
-                fprintf(stderr, "[!] using cached MUSIC_TOKEN (%.14s...)\n", g_music_token);
-            }
-        }
-        if (g_music_token == NULL) {
-            fprintf(stderr, "[!] failed to get music token\n");
-            write_drm_state("FAILED");
-            return EXIT_FAILURE;
-        }
+    if (!g_music_token || !g_music_token[0]) {
+        fprintf(stderr, "[!] failed to get music token\n");
+        write_drm_state("FAILED");
+        return EXIT_FAILURE;
     }
 
     DRM_DEBUG("[+] account info cached successfully\n");
 
-    write_storefront_id();
-    write_music_token();
+    if (save_account_tokens(args_info.base_dir_arg, g_storefront_id, g_music_token) != DRM_INIT_OK ||
+        set_session_marker(args_info.base_dir_arg, "1") != 0) {
+        session_write_error();
+        write_drm_state("FAILED");
+        return EXIT_FAILURE;
+    }
     write_drm_state("RUNNING");
 
     pthread_t m3u8_thread;

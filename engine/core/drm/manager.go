@@ -237,8 +237,7 @@ func (m *DRMManager) SetWebSession(fn func() (mut, storefront string)) {
 }
 
 // SetMUTSource registers a function that returns the current Media-User-Token
-// from the web player. Called once at startup from the APIServer so NoteWebSession
-// can give the backend a fresh token for the MUSIC_TOKEN fallback path.
+// from the web player. A new web session can trigger another native retry.
 func (m *DRMManager) SetMUTSource(fn func() string) {
 	m.getWebMUT = fn
 }

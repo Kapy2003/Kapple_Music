@@ -38,13 +38,7 @@ int   drm_get_progressive_url(drm_adam_id_t asset_id, char **out_url, char **out
 int   drm_decrypt_itun(drm_adam_id_t asset_id, uint8_t *sample_data, uint32_t input_size, uint32_t *output_size);
 
 // ── hybris / Android library path (drm_hybris.c) ────────────────────────────
-int  hybris_backend_init(const char *linker_dir, const char *lib64_dir, const char *core_path);
-int  hybris_fairplay_init(const char *base_dir, const char *device_info, const char *lib64_dir, const char *username, const char *password, drm_auth_callback_t auth_cb, void *auth_ud);
-// keep in sync with drm/drm_hybris.h
-#define HYBRIS_ERR_STALE_CONTEXT (-2)
-const char *hybris_last_error(void);
-void *hybris_open_kd_ctx_from_uri(const char *adam, const char *uri, unsigned *epoch);
-int  hybris_backend_decrypt(void *ctx, unsigned epoch, uint8_t *data, uint32_t len);
+#include "../../../drm/drm_hybris.h"
 
 // ── CGO bridge function pointers ────────────────────────────────────────────
 extern void adamplayBridgeAuth(char *ctype, char *buf, int size, void *ud);
@@ -94,13 +88,13 @@ type adamplayBackend struct {
 	gen         uint64        // incremented by every successful Start
 	hybrisReady bool          // true when hybris_backend_init+hybris_fairplay_init succeeded
 
-	// hybrisInitDone is closed when the background hybris init goroutine completes
-	// (success or failure). nil means hybris was initialised synchronously (login
-	// path) or has not started yet.
-	hybrisInitDone chan struct{}
+	// Init and retries share a single native slot. Stop cancels background
+	// backoff and drains the call before the session can be changed.
+	hybrisInitDone    chan struct{}
+	cancelHybrisInit  context.CancelFunc
+	nextFairPlayRetry time.Time
 
-	loops    sync.Once   // starts stateLoop once for the life of the process
-	retrying atomic.Bool // a RetryFairPlay is in progress; every web-session note would otherwise start another
+	loops sync.Once // starts stateLoop once for the life of the process
 }
 
 var errBackendStopped = errors.New("DRM backend is not running")
@@ -155,18 +149,15 @@ func KappleplayBackend(drmDir string) DRMBackend {
 
 // Start launches the native DRM backend
 func (b *adamplayBackend) Start(ctx context.Context, cfg BackendConfig) error {
-	if cfg.Credentials.Email != "" {
-		// A session-reuse start may still be loading FairPlay in the background; a sign-in
-		// must not drive the same libraries at the same time.
-		b.mu.Lock()
-		done := b.hybrisInitDone
-		b.mu.Unlock()
-		if done != nil {
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+	// A previous init may still be leaving native code after Stop or a login timeout.
+	b.mu.Lock()
+	done := b.hybrisInitDone
+	b.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 
@@ -294,33 +285,57 @@ func (b *adamplayBackend) Start(ctx context.Context, cfg BackendConfig) error {
 		}
 		b.hybrisReady = true
 		b.emitFairPlayReady()
-	} else if !b.hybrisReady {
-		// Session-reuse path: spin hybris init in the background so Start()
-		// returns immediately and AAC playback works while hybris loads (~11 s).
-		// DialCBCS will wait on hybrisInitDone before opening a CBCS connection.
-		done := make(chan struct{})
-		b.hybrisInitDone = done
-		go func() {
-			defer close(done)
-			if err := b.runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir, cfg); err != nil {
-				log.Printf("[drm] FairPlay not ready, ALAC disabled: %v", err)
-			} else {
-				b.mu.Lock()
-				b.hybrisReady = true
-				b.mu.Unlock()
-				b.emitFairPlayReady()
-			}
-		}()
+		go b.warmDefaultKeyContext()
+	} else if !b.hybrisReady && hasNativeSession(baseDir) {
+		// AAC can start while the saved FairPlay session is checked.
+		b.startFairPlayReuse(baseDir, lib64Dir, hybrisLinkerDir)
 	}
 
 	return nil
 }
 
-// runHybrisInit initialises the hybris+Android FairPlay path and returns why it is not
-// ready (nil when it is). Errors about this installation start with SetupErrorPrefix. It is called either from Start (login flow, b.mu held) or
-// from a background goroutine (session reuse, b.mu not held), so it must not
-// touch b.mu or b.hybrisReady; the caller records the result.
-func (b *adamplayBackend) runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir string, cfg BackendConfig) error {
+// startFairPlayReuse starts or retries an existing account. Caller holds b.mu.
+func (b *adamplayBackend) startFairPlayReuse(baseDir, lib64Dir, linkerDir string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	b.hybrisInitDone = done
+	b.cancelHybrisInit = cancel
+	b.active++
+	go func() {
+		defer close(done)
+		defer b.leave()
+		defer cancel()
+		err := b.runHybrisInit(ctx, baseDir, lib64Dir, linkerDir, Credentials{})
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if !b.running || ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			b.hybrisReady = true
+			b.emitFairPlayReady()
+			go b.warmDefaultKeyContext()
+			return
+		}
+		log.Printf("[drm] FairPlay unavailable: %v", err)
+		state := DRMState{FairPlay: FairPlayFailed}
+		if errors.Is(err, errFairPlayTokenUnavailable) {
+			b.nextFairPlayRetry = time.Now().Add(30 * time.Second)
+		}
+		if errors.Is(err, errFairPlayInvalidAccount) {
+			state.Authentication = AuthFailed
+			state.Session = SessionExpired
+		}
+		b.emitState(state, err.Error())
+	}()
+}
+
+// runHybrisInit checks the installation, then tries the account and retries
+// transient token failures. It does not take b.mu.
+func (b *adamplayBackend) runHybrisInit(ctx context.Context, baseDir, lib64Dir, hybrisLinkerDir string, creds Credentials) error {
+	if creds.Email == "" && !hasNativeSession(baseDir) {
+		return ErrNotAuthenticated
+	}
 	// Guard: libhybris-core.so calls exit(1) if q.so is missing.
 	qso := filepath.Join(hybrisLinkerDir, "q.so")
 	if _, err := os.Stat(qso); err != nil {
@@ -339,55 +354,69 @@ func (b *adamplayBackend) runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir strin
 		return setupError("the Android runtime could not start (code %d)", int(hiRet))
 	}
 
-	// For session-reuse (no credentials): gate hybris_fairplay_init on the
-	// session-ready marker. The Android lib creates 4096-byte SQLite stub files
-	// during RequestContext::init, so a post-init size check always passes.
-	if cfg.Credentials.Email == "" {
-		markerPath := findSessionReadyMarker(baseDir)
-		if markerPath == "" {
-			_ = os.Remove(filepath.Join(baseDir, "MUSIC_TOKEN"))
-			return errors.New("not signed in: no session-ready marker, sign in to enable lossless")
+	err := retryFairPlayTokens(ctx, []time.Duration{time.Second, 3 * time.Second}, func(reuse bool) error {
+		if reuse {
+			return b.initFairPlay(baseDir, lib64Dir, Credentials{})
 		}
+		return b.initFairPlay(baseDir, lib64Dir, creds)
+	}, func() {
+		b.emitState(DRMState{FairPlay: FairPlayInitializing}, fairPlayRetryMessage)
+	})
+	if err != nil {
+		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := publishSessionReady(baseDir); err != nil {
+		return err
+	}
+	log.Printf("[drm] hybris: FairPlay ready via Android libraries (%s)", lib64Dir)
+	return nil
+}
 
+func (b *adamplayBackend) initFairPlay(baseDir, lib64Dir string, creds Credentials) error {
 	cBase := C.CString(baseDir)
-	cLib64b := C.CString(lib64Dir)
-	var cFPUser, cFPPass *C.char
-	if cfg.Credentials.Email != "" && cfg.Credentials.Password != "" {
-		cFPUser = C.CString(cfg.Credentials.Email)
-		cFPPass = C.CString(cfg.Credentials.Password)
-	}
+	cLib64 := C.CString(lib64Dir)
 	cDevice := deviceInfoCString(baseDir)
+	defer C.free(unsafe.Pointer(cBase))
+	defer C.free(unsafe.Pointer(cLib64))
 	defer C.free(unsafe.Pointer(cDevice))
-	fpRet := C.hybris_fairplay_init(cBase, cDevice, cLib64b, cFPUser, cFPPass, (C.drm_auth_callback_t)(C.adamplayBridgeAuth), b.authBox)
-	C.free(unsafe.Pointer(cBase))
-	C.free(unsafe.Pointer(cLib64b))
-	if cFPUser != nil {
-		C.free(unsafe.Pointer(cFPUser))
-		C.free(unsafe.Pointer(cFPPass))
+	var user, password *C.char
+	if creds.Email != "" && creds.Password != "" {
+		user = C.CString(creds.Email)
+		password = C.CString(creds.Password)
+		defer C.free(unsafe.Pointer(user))
+		defer C.free(unsafe.Pointer(password))
 	}
-	if fpRet != 0 {
-		// Apple's own wording when it gave a reason (wrong password, account locked, ...).
+	rc := C.hybris_fairplay_init(cBase, cDevice, cLib64, user, password, (C.drm_auth_callback_t)(C.adamplayBridgeAuth), b.authBox)
+	switch rc {
+	case C.DRM_INIT_OK:
+		return nil
+	case C.DRM_INIT_TOKEN_UNAVAILABLE:
+		return errFairPlayTokenUnavailable
+	case C.DRM_INIT_INVALID_ACCOUNT:
+		return errFairPlayInvalidAccount
+	case C.DRM_INIT_CANCELLED:
+		return ErrSignInCancelled
+	default:
 		if why := C.GoString(C.hybris_last_error()); why != "" {
-			if why == "Sign-in cancelled" {
-				return ErrSignInCancelled
-			}
 			return errors.New(why)
 		}
-		return fmt.Errorf("Apple's sign-in did not complete (code %d)", int(fpRet))
+		return fmt.Errorf("Apple's sign-in did not complete (code %d)", int(rc))
 	}
-	_ = os.WriteFile(filepath.Join(baseDir, "session-ready"), []byte("1"), 0o600)
-	log.Printf("[drm] hybris: FairPlay ready via Android libraries (%s)", lib64Dir)
-	// enter() takes b.mu, so this waits until Start has returned.
-	go b.warmDefaultKeyContext()
-	return nil
 }
 
 // signIn runs the FairPlay sign-in and gives up when ctx ends. The native call cannot be
 // interrupted: after a timeout it finishes in the background and its outcome is only logged.
 func (b *adamplayBackend) signIn(ctx context.Context, baseDir, lib64Dir, linkerDir string, cfg BackendConfig) error {
 	res := make(chan error, 1)
-	go func() { res <- b.runHybrisInit(baseDir, lib64Dir, linkerDir, cfg) }()
+	done := make(chan struct{})
+	b.hybrisInitDone = done
+	go func() {
+		defer close(done)
+		res <- b.runHybrisInit(ctx, baseDir, lib64Dir, linkerDir, cfg.Credentials)
+	}()
 	select {
 	case err := <-res:
 		return err
@@ -440,6 +469,11 @@ func (b *adamplayBackend) Authenticate(ctx context.Context) error {
 func (b *adamplayBackend) quiesce(timeout time.Duration) bool {
 	b.mu.Lock()
 	b.running = false
+	b.hybrisReady = false
+	if b.cancelHybrisInit != nil {
+		b.cancelHybrisInit()
+		b.cancelHybrisInit = nil
+	}
 	var wait chan struct{}
 	if b.active > 0 {
 		b.drained = make(chan struct{})
@@ -458,74 +492,31 @@ func (b *adamplayBackend) quiesce(timeout time.Duration) bool {
 	}
 }
 
-// RetryFairPlay is called when a fresh Media-User-Token arrives from the web
-// player while the backend is already running but hybris failed at Start time
-// (e.g. MUSIC_TOKEN was missing on eager-start). It writes the token to disk
-// and retries hybris_fairplay_init without a full Stop/Start cycle.
-// Implements the optional FairPlayRetrier interface checked by NoteWebSession.
+// RetryFairPlay lets a web-session notification trigger another native retry.
+// The web token stays in the web session, separate from native credentials.
 func (b *adamplayBackend) RetryFairPlay(mut string) {
-	if !b.retrying.CompareAndSwap(false, true) {
-		return
-	}
-	defer b.retrying.Store(false)
 	b.mu.Lock()
-	if b.hybrisReady || !b.running || mut == "" {
-		b.mu.Unlock()
+	defer b.mu.Unlock()
+	if b.hybrisReady || !b.running || mut == "" || time.Now().Before(b.nextFairPlayRetry) {
 		return
 	}
-	// If the background init goroutine is still running, let it finish first.
-	initDone := b.hybrisInitDone
-	b.mu.Unlock()
-
-	if initDone != nil {
+	if b.hybrisInitDone != nil {
 		select {
-		case <-initDone:
-		case <-time.After(30 * time.Second):
-		}
-		b.mu.Lock()
-		if b.hybrisReady {
-			b.mu.Unlock()
+		case <-b.hybrisInitDone:
+		default:
 			return
 		}
-		b.mu.Unlock()
 	}
 
-	b.mu.Lock()
 	baseDir := b.config.BaseDir
 	if baseDir == "" {
 		baseDir = filepath.Join(b.drmDir, "files")
 	}
-	b.mu.Unlock()
-
-	// A web MUT alone is not enough for getPersistentKey — that uses the
-	// reqCtx Apple ID session from mpl_db. Without a real session the retry
-	// would set hybrisReady=true while ALAC still fails with SVError: Invalid CKC.
-	markerPath := findSessionReadyMarker(baseDir)
-	if markerPath == "" {
-		log.Printf("[drm] RetryFairPlay: session-ready marker absent — skipping (login required for ALAC)")
+	if !hasNativeSession(baseDir) {
 		return
 	}
-	tokenFile := filepath.Join(baseDir, "MUSIC_TOKEN")
-	if err := os.WriteFile(tokenFile, []byte(mut), 0o600); err == nil {
-		log.Printf("[drm] RetryFairPlay: wrote web MUT to MUSIC_TOKEN (%d bytes)", len(mut))
-	}
-	lib64Dir := resolveLib64Dir(baseDir)
-	cBase := C.CString(baseDir)
-	cLib64 := C.CString(lib64Dir)
-	cDevice := deviceInfoCString(baseDir)
-	defer C.free(unsafe.Pointer(cDevice))
-	fpRet := C.hybris_fairplay_init(cBase, cDevice, cLib64, nil, nil, (C.drm_auth_callback_t)(C.adamplayBridgeAuth), b.authBox)
-	C.free(unsafe.Pointer(cBase))
-	C.free(unsafe.Pointer(cLib64))
-	if fpRet != 0 {
-		log.Printf("[drm] RetryFairPlay: hybris_fairplay_init still failed: ret=%d", fpRet)
-	} else {
-		b.mu.Lock()
-		b.hybrisReady = true
-		b.mu.Unlock()
-		b.emitFairPlayReady()
-		log.Printf("[drm] RetryFairPlay: FairPlay ready via web MUT")
-	}
+	exePath, _ := os.Executable()
+	b.startFairPlayReuse(baseDir, resolveLib64Dir(baseDir), resolveHybrisLinkerDir(exePath, b.drmDir, baseDir))
 }
 
 // Stop shuts down the native DRM backend. New calls are refused at once; calls already
@@ -815,6 +806,7 @@ func (b *adamplayBackend) stateLoop() {
 		b.mu.Lock()
 		if !b.hybrisReady && fpState == FairPlayReady {
 			fpState = FairPlayUnknown
+			result.Auth = AuthUnknown
 		}
 		b.mu.Unlock()
 
@@ -892,22 +884,6 @@ func resolveHybrisLinkerDir(exePath string, drmDir string, baseDir string) strin
 		}
 	}
 	return cand
-}
-
-func findSessionReadyMarker(baseDir string) string {
-	cand := filepath.Join(baseDir, "session-ready")
-	if _, err := os.Stat(cand); err == nil {
-		return cand
-	}
-	if uDir, err := os.UserConfigDir(); err == nil {
-		for _, app := range []string{"kapple-music", "adam"} {
-			c := filepath.Join(uDir, app, "drm", "files", "session-ready")
-			if _, e := os.Stat(c); e == nil {
-				return c
-			}
-		}
-	}
-	return ""
 }
 
 type authSrcHolder struct{ src AuthSource }

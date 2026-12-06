@@ -11,8 +11,7 @@ const SETUP_PREFIX = 'FairPlay setup: '; // engine/core/drm/fairplay_setup.go: S
  *
  * Saved credentials are removed as soon as Apple turns them down, so a changed password is
  * tried once rather than on every launch (repeated bad attempts can lock the account). They are
- * kept when the failure is about this installation (missing libraries) or the engine was
- * unreachable, because the same password can work later.
+ * kept when a setup or token-service error prevents lossless, or the engine was unreachable.
  */
 export async function autoAuthenticate({ request, creds, forget, sleep = (ms) => new Promise(r => setTimeout(r, ms)),
     now = Date.now, pollMs = 2000, timeoutMs = 8 * 60 * 1000, log = () => {} }) {
@@ -47,7 +46,7 @@ export async function autoAuthenticate({ request, creds, forget, sleep = (ms) =>
             return 'needs-code';
         }
         if (auth === 'failed') {
-            if (String(snap.message ?? '').includes(SETUP_PREFIX)) return 'kept';
+            if (snap.failure?.kind === 'token_unavailable' || String(snap.message ?? '').includes(SETUP_PREFIX)) return 'kept';
             await forget();
             return 'rejected';
         }

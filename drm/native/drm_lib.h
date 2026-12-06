@@ -12,6 +12,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
+#include "../drm_hybris.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,7 +52,7 @@ typedef struct {
 
 /* drm_lib_init — run the full DRM initialisation sequence and return.
  * Blocks until the FairPlay lease is acquired and account tokens are cached.
- * Returns 0 on success, -1 on failure (check stderr for details).
+ * Returns a drm_init_result (check stderr for details).
  * Must be called exactly once before any other drm_lib_* function. */
 int drm_lib_init(const drm_lib_config_t *cfg);
 
@@ -106,8 +107,8 @@ int drm_lib_debug_enabled(void);
     do { if (drm_lib_debug_enabled()) fprintf(stderr, __VA_ARGS__); } while (0)
 
 /* drm_lib_login — authenticate with Apple ID after drm_lib_init() has
- * already run (session-reuse path).  Calls login() on the existing reqCtx.
- * Returns 0 on success, -1 on failure. */
+ * already run. Passing two NULLs refreshes tokens on the existing reqCtx.
+ * Returns a drm_init_result. */
 int drm_lib_login(const char *username, const char *password);
 
 /* Why the last sign-in or init failed, in words fit for the sign-in form ("" when unknown). */

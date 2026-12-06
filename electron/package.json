@@ -88,23 +88,6 @@
       "executableName": "kapple-music",
       "artifactName": "Kapple-Music-${version}-x86_64.AppImage",
       "syncDesktopName": true,
-      "mimeTypes": [
-        "x-scheme-handler/kapple-music",
-        "x-scheme-handler/kapple",
-        "x-scheme-handler/music",
-        "x-scheme-handler/musics",
-        "x-scheme-handler/itms",
-        "x-scheme-handler/itmss",
-        "x-scheme-handler/itunes",
-        "x-scheme-handler/itals",
-        "x-scheme-handler/italss",
-        "x-scheme-handler/itvls",
-        "x-scheme-handler/itvlss",
-        "x-scheme-handler/itsradio",
-        "x-scheme-handler/itunesradio",
-        "x-scheme-handler/daap",
-        "x-scheme-handler/itpc"
-      ],
       "extraResources": [
         {
           "from": "dist/resources/engine",

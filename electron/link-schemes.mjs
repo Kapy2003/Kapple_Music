@@ -24,13 +24,17 @@ export function linuxDesktopId() {
 
 // Drop `x-scheme-handler/<scheme>=…` associations that point at `desktopId` from the text of a
 // mimeapps.list, leaving every other application's entry untouched.
-export function removeSchemeAssociations(text, desktopId, schemes) {
+export function removeSchemeAssociations(text, desktopId, schemes, section) {
     const wanted = new Set(schemes.map(s => `x-scheme-handler/${s}`));
     const out = [];
+    let inSection = !section;
     for (const line of text.split('\n')) {
+        if (section && /^\[.*\]$/.test(line.trim())) inSection = line.trim() === section;
         const m = /^([^=#[][^=]*)=(.*)$/.exec(line);
-        if (!m || !wanted.has(m[1].trim())) { out.push(line); continue; }
-        const kept = m[2].split(';').map(s => s.trim()).filter(s => s && s !== desktopId);
+        if (!inSection || !m || !wanted.has(m[1].trim())) { out.push(line); continue; }
+        const ids = m[2].split(';').map(s => s.trim()).filter(Boolean);
+        if (!ids.includes(desktopId)) { out.push(line); continue; }
+        const kept = ids.filter(s => s !== desktopId);
         if (kept.length) out.push(`${m[1]}=${kept.join(';')};`);
         // no entries left: drop the line
     }
@@ -38,30 +42,34 @@ export function removeSchemeAssociations(text, desktopId, schemes) {
 }
 
 const DEFAULTS_SECTION = '[Default Applications]';
+const ADDED_SECTION = '[Added Associations]';
 
-// Make `desktopId` the first handler for each scheme in the [Default Applications] section,
-// keeping any other handlers after it. Creates the section when it is missing.
+// A default handler must also be associated with the scheme. Add both entries for schemes
+// opted into at runtime, keeping other handlers as fallbacks.
 export function addSchemeAssociations(text, desktopId, schemes) {
-    let lines = text.split('\n');
+    const lines = removeSchemeAssociations(text, desktopId, schemes, '[Removed Associations]').split('\n');
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
-    let start = lines.findIndex(l => l.trim() === DEFAULTS_SECTION);
-    if (start < 0) {
-        if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
-        lines.push(DEFAULTS_SECTION);
-        start = lines.length - 1;
-    }
-    let end = lines.findIndex((l, i) => i > start && /^\s*\[.*\]\s*$/.test(l));
-    if (end < 0) end = lines.length;
-    for (const scheme of schemes) {
-        const key = `x-scheme-handler/${scheme}`;
-        let idx = -1;
-        for (let i = start + 1; i < end; i++) if (lines[i].split('=')[0].trim() === key) { idx = i; break; }
-        if (idx >= 0) {
-            const others = lines[idx].slice(lines[idx].indexOf('=') + 1).split(';').map(x => x.trim()).filter(x => x && x !== desktopId);
-            lines[idx] = `${key}=${[desktopId, ...others].join(';')};`;
-        } else {
-            lines.splice(end, 0, `${key}=${desktopId};`);
-            end++;
+    for (const section of [DEFAULTS_SECTION, ADDED_SECTION]) {
+        let start = lines.findIndex(l => l.trim() === section);
+        if (start < 0) {
+            if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
+            lines.push(section);
+            start = lines.length - 1;
+        }
+        let end = lines.findIndex((l, i) => i > start && /^\s*\[.*\]\s*$/.test(l));
+        if (end < 0) end = lines.length;
+        while (end > start + 1 && lines[end - 1].trim() === '') end--;
+        for (const scheme of schemes) {
+            const key = `x-scheme-handler/${scheme}`;
+            let idx = -1;
+            for (let i = start + 1; i < end; i++) if (lines[i].split('=')[0].trim() === key) { idx = i; break; }
+            if (idx >= 0) {
+                const others = lines[idx].slice(lines[idx].indexOf('=') + 1).split(';').map(x => x.trim()).filter(x => x && x !== desktopId);
+                lines[idx] = `${key}=${[desktopId, ...others].join(';')};`;
+            } else {
+                lines.splice(end, 0, `${key}=${desktopId};`);
+                end++;
+            }
         }
     }
     return lines.join('\n') + '\n';

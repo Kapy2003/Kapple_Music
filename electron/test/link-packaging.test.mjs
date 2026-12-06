@@ -1,27 +1,25 @@
-// Every scheme Settings → Links can turn on must be declared by the Linux desktop entries, or the
-// system cannot offer Kapple Music as a handler for it.
 //   node --test electron/test/link-packaging.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { APPLE_SCHEMES, OWN_SCHEME } from '../deeplink.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const linuxSchemes = [OWN_SCHEME, ...APPLE_SCHEMES.filter(s => !s.windowsOnly).map(s => s.scheme)];
+const pkg = JSON.parse(read('../package.json'));
+const ownMimeTypes = ['x-scheme-handler/kapple-music', 'x-scheme-handler/kapple'];
 
-test('the desktop entries and AppImage config declare every Linux scheme', () => {
-    const pkg = JSON.parse(read('../package.json'));
-    const targets = {
-        'installer desktop': read('../../scripts/installer-header.sh'),
-        'AppImage mimeTypes': pkg.build.linux.mimeTypes.join(';') + ';',
-    };
-    for (const [name, text] of Object.entries(targets)) {
-        for (const s of linuxSchemes) assert.ok(text.includes(`x-scheme-handler/${s}`), `${name} is missing ${s}`);
-    }
+test('the installer desktop declares only the two Kapple schemes, once each', () => {
+    const mimeTypeLines = read('../../scripts/installer-header.sh').match(/^MimeType=.*$/gm);
+    assert.deepEqual(mimeTypeLines, [`MimeType=${ownMimeTypes.join(';')};`]);
+});
+
+test('the AppImage desktop declares only the two Kapple schemes, once each', () => {
+    const { linux, protocols } = pkg.build;
+    // electron-builder appends protocol schemes to the explicit Linux MIME types.
+    const schemes = [...(protocols ?? []), ...(linux.protocols ?? [])].flatMap(p => p.schemes);
+    assert.deepEqual([...(linux.mimeTypes ?? []), ...schemes.map(s => `x-scheme-handler/${s}`)], ownMimeTypes);
 });
 
 test('the Windows installer registers kapple-music:// and kapple://', () => {
-    const pkg = JSON.parse(read('../package.json'));
     const schemes = pkg.build.protocols.flatMap(p => p.schemes);
     assert.deepEqual(schemes, ['kapple-music', 'kapple']);
 });

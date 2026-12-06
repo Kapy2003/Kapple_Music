@@ -914,11 +914,13 @@ function createWindow() {
         if (shown) return;
         shown = true;
         if (_startHidden) return; // launched at login: stay in the tray until asked
+        if (!win || win.isDestroyed()) return;
         win.setOpacity(0);
         win.show();
         // Ramp opacity 0→1 over ~300 ms so it fades in smoothly.
         let op = 0;
         const step = setInterval(() => {
+            if (!win || win.isDestroyed()) { clearInterval(step); return; }
             op = Math.min(1, op + 0.08);
             win.setOpacity(op);
             if (op >= 1) clearInterval(step);
@@ -1369,9 +1371,31 @@ function createWindow() {
     // (after did-finish-load but before sub-frames), giving us a stable
     // document to inject into without the race of dom-ready.
 
-    win.webContents.on('did-start-loading', () => {
-        win.webContents.insertCSS(earlyCss).catch(() => { });
-        win.webContents.insertCSS(contextMenuCss).catch(() => { });
+    let _earlyCssKey = null;
+    let _contextMenuCssKey = null;
+    let _cssInjectGen = 0;
+    win.webContents.on('did-start-loading', async () => {
+        const gen = ++_cssInjectGen;
+        const prev = [_earlyCssKey, _contextMenuCssKey].filter(Boolean);
+        _earlyCssKey = null;
+        _contextMenuCssKey = null;
+        if (prev.length && win && !win.isDestroyed()) {
+            await Promise.all(prev.map(k => win.webContents.removeInsertedCSS(k).catch(() => { })));
+        }
+        if (gen !== _cssInjectGen || !win || win.isDestroyed()) return;
+        const [earlyKey, ctxKey] = await Promise.all([
+            win.webContents.insertCSS(earlyCss).catch(() => null),
+            win.webContents.insertCSS(contextMenuCss).catch(() => null),
+        ]);
+        if (gen !== _cssInjectGen || !win || win.isDestroyed()) {
+            if (win && !win.isDestroyed()) {
+                if (earlyKey) win.webContents.removeInsertedCSS(earlyKey).catch(() => { });
+                if (ctxKey) win.webContents.removeInsertedCSS(ctxKey).catch(() => { });
+            }
+            return;
+        }
+        _earlyCssKey = earlyKey;
+        _contextMenuCssKey = ctxKey;
     });
 
     let bundleInjected = false;
@@ -1398,7 +1422,9 @@ function createWindow() {
         applyPersistedViewSettings();
     }
 
-    win.webContents.on('did-frame-finish-load', injectBundles);
+    win.webContents.on('did-frame-finish-load', (_e, isMainFrame) => {
+        if (isMainFrame) injectBundles();
+    });
 
     // The offline page is ours, not Apple's: leave offline mode when the user (or its own retry) heads
     // back to Apple Music, and keep the glass styling above from making that page transparent.
@@ -3020,9 +3046,13 @@ function createTray() {
     // first (and isFocused() is unreliable on Wayland/KDE), so gating hide on
     // isFocused() made the hide branch unreachable — it always raised instead.
     const toggleWindow = () => {
-        if (!win) return;
+        if (!win || win.isDestroyed()) return;
         if (win.isVisible()) { win.hide(); } else { win.show(); win.focus(); }
     };
+
+    const showTrayDialog = (opts) => (win && !win.isDestroyed())
+        ? dialog.showMessageBox(win, opts)
+        : dialog.showMessageBox(opts);
 
     const buildTrayMenu = () => Menu.buildFromTemplate([
         { label: 'Show/Hide Window', click: toggleWindow },
@@ -3049,17 +3079,18 @@ function createTray() {
                     applyUpdate();
                     return;
                 }
-                const st = await startBackgroundUpdate(win, true, { download: false });
+                const parentWin = (win && !win.isDestroyed()) ? win : null;
+                const st = await startBackgroundUpdate(parentWin, true, { download: false });
                 if (st?.status === 'ready') {
                     applyUpdate();
                 } else if (st?.status === 'downloading') {
-                    dialog.showMessageBox(win, {
+                    showTrayDialog({
                         type: 'info',
                         title: 'Downloading Update',
                         message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
                     });
                 } else if (st?.info?.hasUpdate) {
-                    const { response } = await dialog.showMessageBox(win, {
+                    const { response } = await showTrayDialog({
                         type: 'question',
                         buttons: ['Update', 'Not Now'],
                         defaultId: 0,
@@ -3068,11 +3099,12 @@ function createTray() {
                         message: `Kapple Music v${st.info.latestVersion} is available. Do you want to update now?`,
                     });
                     if (response === 0) {
-                        const dl = await startBackgroundUpdate(win, false, { download: true });
+                        const dlWin = (win && !win.isDestroyed()) ? win : null;
+                        const dl = await startBackgroundUpdate(dlWin, false, { download: true });
                         if (dl?.status === 'ready' || st.info.isDev || !st.info.assetUrl) applyUpdate();
                     }
                 } else {
-                    dialog.showMessageBox(win, {
+                    showTrayDialog({
                         type: 'info',
                         title: 'Up to Date',
                         message: `Kapple Music v${app.getVersion()} is the latest version.`,
@@ -3118,7 +3150,8 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 // Resolved faststart cache path per video-dl pathname, so range requests skip the
-// engine info round-trip. Entries are session-scoped URLs; harmless to let grow.
+// engine info round-trip. Capped to keep long sessions bounded.
+const _MV_PATH_CACHE_MAX = 200;
 const _mvPathCache = new Map();
 
 // Serve a local media file with proper Range → 206 handling for <video>.
@@ -3263,12 +3296,20 @@ app.whenReady().then(() => {
                 // per-request info round-trip to the engine (that latency starves
                 // Chrome's buffer during seeking → stalls → PIPELINE_ERROR_READ).
                 let cachedPath = _mvPathCache.get(u.pathname);
+                if (cachedPath) {
+                    _mvPathCache.delete(u.pathname);
+                    _mvPathCache.set(u.pathname, cachedPath);
+                }
                 if (!cachedPath) {
                     const info = await electronNet.fetch(engineUrl + '-info')
                         .then(r => r.ok ? r.json() : null).catch(e => { console.error(`[kapple-video] info fetch err=${e.message}`); return null; });
                     if (info && info.cached && info.path) {
                         cachedPath = info.path;
+                        if (_mvPathCache.has(u.pathname)) _mvPathCache.delete(u.pathname);
                         _mvPathCache.set(u.pathname, cachedPath);
+                        if (_mvPathCache.size > _MV_PATH_CACHE_MAX) {
+                            _mvPathCache.delete(_mvPathCache.keys().next().value);
+                        }
                         console.log(`[kapple-video] resolved path for ${u.pathname} → ${cachedPath}`);
                     } else {
                         console.log(`[kapple-video] not cached yet (preparing) → 503`);

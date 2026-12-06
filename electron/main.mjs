@@ -831,6 +831,53 @@ function setupDebugLogging(win) {
     });
 }
 
+// ── IPC sender check ─────────────────────────────────────────────────────────
+// Every channel below is meant for the main Apple Music window — and only for the page
+// itself on the Apple origin (the preload exposes kappleBridge nowhere else). The mini player
+// sends just the three transport channels. Registering through these wrappers makes that a
+// rule instead of a convention: a stray frame, a window opened later, or any other renderer
+// that obtained an ipcRenderer cannot reach the privileged handlers. Installed before the
+// first ipcMain registration so no handler (on, once or handle) is left outside it.
+const _MINI_CHANNELS = new Set(['miniplayer:toggle', 'miniplayer:expand', 'miniplayer:cmd']);
+function _senderAllowed(event, channel) {
+    const wc = event.sender;
+    if (win && !win.isDestroyed() && wc === win.webContents) {
+        const u = event.senderFrame?.url;
+        if (_httpsHost(u) === 'music.apple.com') return true;
+        if (channel === 'downloads:list' && typeof u === 'string' && u.startsWith('file:') && u.includes('offline.html')) return true;
+        return false;
+    }
+    return _MINI_CHANNELS.has(channel) && miniWin && !miniWin.isDestroyed() && wc === miniWin.webContents;
+}
+const _ipcHandle = ipcMain.handle.bind(ipcMain);
+const _ipcOn = ipcMain.on.bind(ipcMain);
+ipcMain.handle = (channel, fn) => _ipcHandle(channel, (event, ...args) => {
+    if (!_senderAllowed(event, channel)) {
+        console.warn(`[Kapple Music] refused IPC invoke ${channel} from ${event.senderFrame?.url || 'unknown'}`);
+        throw new Error('forbidden');
+    }
+    return fn(event, ...args);
+});
+ipcMain.on = (channel, fn) => _ipcOn(channel, (event, ...args) => {
+    if (!_senderAllowed(event, channel)) {
+        console.warn(`[Kapple Music] refused IPC message ${channel} from ${event.senderFrame?.url || 'unknown'}`);
+        return;
+    }
+    fn(event, ...args);
+});
+// once: a refused message must not use up the one-shot listener.
+ipcMain.once = (channel, fn) => {
+    const listener = (event, ...args) => {
+        if (!_senderAllowed(event, channel)) {
+            console.warn(`[Kapple Music] refused IPC message ${channel} from ${event.senderFrame?.url || 'unknown'}`);
+            return;
+        }
+        ipcMain.removeListener(channel, listener);
+        fn(event, ...args);
+    };
+    return _ipcOn(channel, listener);
+};
+
 ipcMain.on('app:restart', () => { app.relaunch(); app.quit(); });
 
 const _appIconPath = app.isPackaged
@@ -1495,6 +1542,14 @@ function _httpsHost(url) {
 
 // ── Dynamic view settings ─────────────────────────────────────────────────────
 
+// The bundles are injected only into music.apple.com (injectBundles), so only its responses lose
+// their Content-Security-Policy; sign-in, account and payment pages on other Apple hosts keep theirs.
+function _stripCsp(url, headers) {
+    if (_httpsHost(url) !== 'music.apple.com') return;
+    for (const k of Object.keys(headers))
+        if (/^content-security-policy(-report-only)?$/i.test(k)) delete headers[k];
+}
+
 function setZoom(factor) {
     if (!win) return;
     win.webContents.setZoomFactor(factor);
@@ -1683,40 +1738,6 @@ function applyPersistedViewSettings() {
     applyThemeMode();
 }
 
-// ── IPC sender check ─────────────────────────────────────────────────────────
-// Every channel below is meant for the main Apple Music window — and only for the page
-// itself on the Apple origin (the preload exposes kappleBridge nowhere else). The mini player
-// sends just the three transport channels. Registering through these wrappers makes that a
-// rule instead of a convention: a stray frame, a window opened later, or any other renderer
-// that obtained an ipcRenderer cannot reach the privileged handlers.
-const _MINI_CHANNELS = new Set(['miniplayer:toggle', 'miniplayer:expand', 'miniplayer:cmd']);
-function _senderAllowed(event, channel) {
-    const wc = event.sender;
-    if (win && !win.isDestroyed() && wc === win.webContents) {
-        const u = event.senderFrame?.url;
-        if (_httpsHost(u) === 'music.apple.com') return true;
-        if (channel === 'downloads:list' && typeof u === 'string' && u.startsWith('file:') && u.includes('offline.html')) return true;
-        return false;
-    }
-    return _MINI_CHANNELS.has(channel) && miniWin && !miniWin.isDestroyed() && wc === miniWin.webContents;
-}
-const _ipcHandle = ipcMain.handle.bind(ipcMain);
-const _ipcOn = ipcMain.on.bind(ipcMain);
-ipcMain.handle = (channel, fn) => _ipcHandle(channel, (event, ...args) => {
-    if (!_senderAllowed(event, channel)) {
-        console.warn(`[Kapple Music] refused IPC invoke ${channel} from ${event.senderFrame?.url || 'unknown'}`);
-        throw new Error('forbidden');
-    }
-    return fn(event, ...args);
-});
-ipcMain.on = (channel, fn) => _ipcOn(channel, (event, ...args) => {
-    if (!_senderAllowed(event, channel)) {
-        console.warn(`[Kapple Music] refused IPC message ${channel} from ${event.senderFrame?.url || 'unknown'}`);
-        return;
-    }
-    fn(event, ...args);
-});
-
 // Argument checks for the handlers a page can reach: a compromised page must not be able to
 // fill the disk, smuggle path separators into a dialog's default name, or poison prefs.
 function _str(v, max = 256) { return typeof v === 'string' && v.length > 0 && v.length <= max; }
@@ -1756,13 +1777,23 @@ ipcMain.handle('system:powerProfile', async () => {
 // Keys are restricted to a safe character set to prevent injection or path
 // traversal by XSS code running in the Apple Music webview.
 const _storeKeyRe = /^[a-zA-Z][a-zA-Z0-9_:.-]{0,127}$/;
+// Credentials and tokens share the store but belong to the main process: the page learns only
+// what drm:saved-email, lastfm:status and lb:status return, never the values themselves.
+const _MAIN_ONLY_STORE_KEYS = new Set([
+    'drm_email', 'drm_password', 'drm_verified',
+    'lastfm_api_key', 'lastfm_secret', 'lastfm_sk', 'lastfm_user',
+    'lb_token',
+]);
+function _rendererStoreKeyOk(key) {
+    return typeof key === 'string' && _storeKeyRe.test(key) && !_MAIN_ONLY_STORE_KEYS.has(key);
+}
 ipcMain.handle('store:read', async (_, key) => {
-    if (typeof key !== 'string' || !_storeKeyRe.test(key)) return null;
+    if (!_rendererStoreKeyOk(key)) return null;
     const store = await _storeLoad();
     return store[key] ?? null;
 });
 ipcMain.handle('store:write', async (_, key, value) => {
-    if (typeof key !== 'string' || !_storeKeyRe.test(key)) return;
+    if (!_rendererStoreKeyOk(key)) return;
     if (!_storeValueOk(value)) return;
     const store = await _storeLoad();
     if (!(key in store) && Object.keys(store).length >= _STORE_KEYS_MAX) return;
@@ -1771,7 +1802,7 @@ ipcMain.handle('store:write', async (_, key, value) => {
     _storeFlush();
 });
 ipcMain.handle('store:delete', async (_, key) => {
-    if (typeof key !== 'string' || !_storeKeyRe.test(key)) return;
+    if (!_rendererStoreKeyOk(key)) return;
     const store = await _storeLoad();
     delete store[key];
     _storeDirty = true;
@@ -2026,12 +2057,20 @@ ipcMain.on('pref:set', (_, k, v) => {
     if (!(Number.isFinite(v) && v >= 0 && v <= 1e7)) return;
     const p = loadPrefs(); p[k] = v; savePrefs(p);
 });
-ipcMain.on('view:zoom', (_, f) => setZoom(parseFloat(f)));
+// Numbers from the page are clamped to the ranges the settings sliders offer (with headroom);
+// anything that is not a finite number is ignored.
+function _clampNum(v, min, max) {
+    return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : null;
+}
+ipcMain.on('view:zoom', (_, f) => { const z = _clampNum(f, 0.5, 2.5); if (z !== null) setZoom(z); });
 ipcMain.on('view:glass-blur', (_, b) => { applyGlassEffect(b, loadPrefs().glassOpacity); });
 ipcMain.on('view:bg-blur', (_, b) => {
-    const p = loadPrefs(); p.bgBlur = parseInt(b); savePrefs(p);
+    const blur = _clampNum(b, 0, 80);
+    if (blur === null) return;
+    const px = Math.round(blur);
+    const p = loadPrefs(); p.bgBlur = px; savePrefs(p);
     win?.webContents.executeJavaScript(
-        `document.documentElement.style.setProperty('--kapple-bg-blur','${parseInt(b)}px')`
+        `document.documentElement.style.setProperty('--kapple-bg-blur','${px}px')`
     ).catch(() => { });
     _refreshWallpaperBlur();
 });
@@ -2214,6 +2253,7 @@ ipcMain.handle('eq:save-file', async (_, arg) => {
     return true;
 });
 
+const _EQ_FILE_MAX = 5 * 1024 * 1024;
 ipcMain.handle('eq:open-file', async (_, arg) => {
     const { filters } = arg || {};
     const okFilters = Array.isArray(filters) && filters.length <= 8 && filters.every(f =>
@@ -2227,6 +2267,11 @@ ipcMain.handle('eq:open-file', async (_, arg) => {
         ],
     });
     if (canceled || !filePaths.length) return null;
+    // EQ presets are small text files; refuse anything that is not a regular file of a few MB.
+    try {
+        const st = statSync(filePaths[0]);
+        if (!st.isFile() || st.size > _EQ_FILE_MAX) return null;
+    } catch { return null; }
     return readFileSync(filePaths[0], 'utf8');
 });
 
@@ -3313,13 +3358,10 @@ app.whenReady().then(() => {
         const h = details.responseHeaders ?? {};
 
         // 1. Strip CSP
-        delete h['content-security-policy'];
-        delete h['Content-Security-Policy'];
-        delete h['content-security-policy-report-only'];
-        delete h['Content-Security-Policy-Report-Only'];
+        const url = details.url || '';
+        _stripCsp(url, h);
 
         // 2. Cache override
-        const url = details.url || '';
 
         if (/mzstatic\.com/i.test(url)) {
             // Album art, artist photos — all URLs are content-addressed (hash in path).

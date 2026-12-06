@@ -74,7 +74,8 @@ const IS_APPLE = location.protocol === 'https:' &&
 // so the renderer bundle (running in world 0) can call PTY methods and receive
 // events without needing nodeIntegration on the page itself.
 // Signal that the app UI is ready to show (called from world 0 after DOM is populated).
-contextBridge.exposeInMainWorld('kappleReady', () => ipcRenderer.send('app:ui-ready'));
+// Only the injected bundles call it, and they run on music.apple.com alone.
+if (IS_APPLE_MUSIC) contextBridge.exposeInMainWorld('kappleReady', () => ipcRenderer.send('app:ui-ready'));
 
 const IS_OFFLINE = location.protocol === 'file:' && location.pathname.endsWith('offline.html');
 if (IS_OFFLINE) {

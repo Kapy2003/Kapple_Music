@@ -22,7 +22,7 @@ import { GLASS, cleanBlur, sidebarOpacityControl, navColorWithAlphaVar } from '.
 import { extractItemId as _extractItemId, isVideoType as _isVideoType, extractItemType as _extractItemType } from './engine/catalog.js';
 import { extractPalette as _extractPalette, paletteRoles as _paletteRoles, rgbToHsl as _rgbToHsl } from './engine/artpalette.js';
 import { accountSignedIn } from './engine/auth.js';
-import { createTransportController } from './engine/transport.js';
+import { createTransportController, syncPlaybackStateToTransport } from './engine/transport.js';
 import { installTransportControls } from './engine/transport-controls.js';
 import { playbackMode, leaveLossless } from './engine/handoff.js';
 import { PLAY_STATE, isLegalPlayTransition } from './engine/playstate.js';
@@ -694,7 +694,8 @@ let _vlcOverrunLogged = false; // the 'audio is longer than reported' line is lo
 let _vlcSourceEof     = false; // engine: the source ended cleanly, so an 'ended' state is the real end of the data
 let _vlcRetryCount    = 0;    // premature-end retries for current track (reset on track change)
 let _vlcPrevState     = null; // last VLC state seen by the poll (null forces re-emit after seek)
-let _vlcLoading       = false; // true from VLC.Load until VLC first enters 'playing' state
+let _vlcLoading       = false; // true from _setupVLCPath until VLC first enters 'playing' (or user-paused) state
+let _vlcLoadInFlight  = false; // true while POST /api/v1/vlc/load is awaiting response
 let _seekBurstLog     = 0;    // ticks remaining in post-seek burst logging window
 let _vlcPostSeek      = false; // true after seek fires, clears on next 'playing' tick
 let _vlcWasPlaying    = false; // playback state captured at seek initiation
@@ -3957,19 +3958,22 @@ function _vlcRetryFrom(posMs, mkAudio, delay) {
     const assetId = _currentAssetId;
     setTimeout(async () => {
         if (_sessionId !== sessionId || !_vlcMode) return;
+        _vlcLoading = true;
         try {
             const response = await fetch(`${ENGINE}/api/v1/vlc/load`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ sessionId, assetId, startMs: posMs }),
                 signal: AbortSignal.timeout(15000),
             });
-            if (response.status === 404) { _reopenCurrentTrack(posMs / 1000); return; } // session expired: open a new one
+            if (response.status === 404) { _vlcLoading = false; _reopenCurrentTrack(posMs / 1000); return; } // session expired: open a new one
             if (!response.ok) throw new Error(`VLC reload: HTTP ${response.status}`);
             if (_sessionId !== sessionId) return;
             _vlcPosMs = posMs;
-            _vlcLoading = true;
         } catch (error) {
-            if (_sessionId === sessionId) console.warn('[Kapple Music VLC] recovery failed:', error.message);
+            if (_sessionId === sessionId) {
+                _vlcLoading = false;
+                console.warn('[Kapple Music VLC] recovery failed:', error.message);
+            }
         } finally {
             if (_sessionId === sessionId && _vlcMode) startVLCPoll(mkAudio);
         }
@@ -4025,6 +4029,8 @@ function _vlcHandleStateChange(state, prev, posMs, mkAudio) {
         if (prev !== 'paused' || fromSeek || wasLoading) mkAudio.dispatchEvent(new Event('playing'));
     }
     if (state === 'paused') {
+        // If the user explicitly paused during load, VLC reaching 'paused' settles the load.
+        if (_vlcLoading && _vlcTransport.desired === true) _vlcLoading = false;
         // Suppress spurious pause events during initial load (opening→paused→playing)
         // and during post-seek (SetTime→paused→playing). Both are transient VLC states
         // that the user did not trigger and should not be surfaced to MusicKit.
@@ -4464,7 +4470,7 @@ function _resetPlaybackState() {
     _streamComplete = false; _chunkCache = null; _msePaused = false;
     if (_seekFetchCtrl) { _seekFetchCtrl.abort(); _seekFetchCtrl = null; }
     // VLC state reset
-    _vlcMode = false; window._kappleVlcMode = false; _syncVLCControls(); _vlcPosMs = 0; _vlcPaused = false; _stopLyricsFreeze(); _vlcSeekFrozen = false; _vlcRetryCount = 0; _vlcSeekOffsetMs = 0; _vlcPrevState = null; _vlcLoading = false; _seekBurstLog = 0; _vlcPostSeek = false; _vlcWasPlaying = false; _vlcSeekTargetMs = 0;
+    _vlcMode = false; window._kappleVlcMode = false; _syncVLCControls(); _vlcPosMs = 0; _vlcPaused = false; _stopLyricsFreeze(); _vlcSeekFrozen = false; _vlcRetryCount = 0; _vlcSeekOffsetMs = 0; _vlcPrevState = null; _vlcLoading = false; _vlcLoadInFlight = false; _seekBurstLog = 0; _vlcPostSeek = false; _vlcWasPlaying = false; _vlcSeekTargetMs = 0;
     _vlcSyncVolume = null;
     _scVlcReapply = null; // VLC volume closure is per-track; drop the stale reference
     _nextAlacTried = false; _nextAlacRetries = 0; _audioAnalysis = null;
@@ -4761,6 +4767,8 @@ async function _setupMSEPath(mkAudio, sess, mk, ctrl, t0) {
 
 async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     _vlcTransport.reset(false);
+    _vlcLoading = true;
+    _vlcLoadInFlight = true;
     _vlcMode = true;
     window._kappleVlcMode = true; // expose for CDP diagnostics
     _syncVLCControls();
@@ -4883,21 +4891,31 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
         _startLyricsFreeze(mkAudio);
     };
 
-    _vlcLoading = true;
-    const vlcResp = await fetch(`${ENGINE}/api/v1/vlc/load`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: _sessionId, assetId: adamId, startMs: 0 }),
-        signal: ctrl.signal,
-    });
-    if (!vlcResp.ok) throw new Error(`VLC load: ${await vlcResp.text()}`);
+    let vlcResp;
+    try {
+        vlcResp = await fetch(`${ENGINE}/api/v1/vlc/load`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: _sessionId, assetId: adamId, startMs: 0 }),
+            signal: ctrl.signal,
+        });
+    } catch (err) {
+        _vlcLoading = false;
+        throw err;
+    } finally {
+        _vlcLoadInFlight = false;
+    }
+    if (!vlcResp.ok) {
+        _vlcLoading = false;
+        throw new Error(`VLC load: ${await vlcResp.text()}`);
+    }
 
     // Every track opens unmuted at the remembered level. The player otherwise
     // keeps whatever the previous track left it at, including a mute or a 0.
     // Mixer changes still reach _vlcVolPersist through _vlcSyncVolume.
     _postVlcVol(_vlcVolume);
 
-    if (ctrl.signal.aborted) return;
+    if (ctrl.signal.aborted) { _vlcLoading = false; return; }
 
     mkAudio.addEventListener('canplay', () => {
         if (!ctrl.signal.aborted) {
@@ -6781,7 +6799,11 @@ async function setup() {
     const _origMKPause = mk.pause.bind(mk);
     mk.play = async function() {
         if (_vlcMode) {
-            if (_vlcPaused) {
+            if (_vlcLoadInFlight) {
+                _pendingVLCIntent = false;
+                _vlcPaused = false;
+                _syncVLCControls();
+            } else if (_vlcPaused) {
                 console.log('[Kapple Music VLC] mk.play() → resume');
                 _requestVLCTransport(false);
             }
@@ -6802,7 +6824,13 @@ async function setup() {
     mk.pause = function() {
         if (_vlcMode) {
             console.log('[Kapple Music VLC] mk.pause() → pause');
-            _requestVLCTransport(true);
+            if (_vlcLoadInFlight) {
+                _pendingVLCIntent = true;
+                _vlcPaused = true;
+                _syncVLCControls();
+            } else {
+                _requestVLCTransport(true);
+            }
             getMKAudio()?.dispatchEvent(new Event('pause'));
         } else if (_activeMvControls) {
             // MV: route through mode-aware mvPause.
@@ -8486,24 +8514,21 @@ async function setup() {
             sendMprisStatus('Stopped');
         }
 
-        if (!_vlcMode) return;
-        // Sync MK's authoritative playback state to VLC.  MK is the source of truth
-        // here — the user clicked play or pause and MK has already committed the
-        // transition.  MK's play button click does NOT always call audio.play() (it
-        // has its own internal AudioPlayer path), so this listener is more reliable
-        // than intercepting audio.play() for user-initiated resumes.
-        if (s === PS?.playing) {
-            // mk.play() already sent resume and cleared _vlcPaused; skip duplicate fetch.
-            if (_vlcPaused) {
-                console.log('[Kapple Music VLC] playbackStateDidChange → playing → resume');
-                _vlcPaused = false;
-                fetch(`${ENGINE}/api/v1/vlc/resume`, { method: 'POST' }).catch(() => {});
-            }
-        } else if (s === PS?.paused) {
-            console.log('[Kapple Music VLC] playbackStateDidChange → paused → pause');
-            _vlcPaused = true;
-            fetch(`${ENGINE}/api/v1/vlc/pause`, { method: 'POST' }).catch(() => {});
-        }
+        // Sync MK's authoritative playback state to VLC via _vlcTransport,
+        // ignoring transient states during initial load or seek.
+        const targetPaused = syncPlaybackStateToTransport({
+            vlcMode: _vlcMode,
+            loading: _vlcLoading,
+            seekFrozen: _vlcSeekFrozen,
+            postSeek: _vlcPostSeek,
+            paused: _vlcPaused,
+            state: s,
+            playingState: PS?.playing,
+            pausedState: PS?.paused,
+        });
+        if (targetPaused === null) return;
+        console.log(`[Kapple Music VLC] playbackStateDidChange → ${targetPaused ? 'paused → pause' : 'playing → resume'}`);
+        _requestVLCTransport(targetPaused);
     });
 
     // Initialise smart cache: navigation observer + startup warm.

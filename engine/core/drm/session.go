@@ -78,7 +78,8 @@ func (s *SessionManager) web() (mut, storefront string) {
 }
 
 // HasSession reports whether an Apple account is signed in: the session-ready
-// marker written by adamplay_backend after a successful hybris_fairplay_init exists.
+// marker in this session directory records either a ready session or one
+// whose native login is waiting on replacement tokens.
 // A web-player token alone is not a session: lossless needs the in-app sign-in, and
 // counting the token made a signed-out engine report "signed in" again (and start
 // the backend) as soon as the page sent it. The token is still read for
@@ -88,21 +89,7 @@ func (s *SessionManager) web() (mut, storefront string) {
 // A pending sign-out (an engine marker or a backstop from the main process) means
 // no session: it is about to be removed and must not be used meanwhile.
 func (s *SessionManager) HasSession() bool {
-	if _, err := os.Stat(filepath.Join(s.baseDir, "session-ready")); err != nil {
-		found := false
-		if uDir, err := os.UserConfigDir(); err == nil {
-			for _, app := range []string{"kapple-music", "adam"} {
-				if _, e := os.Stat(filepath.Join(uDir, app, "drm", "files", "session-ready")); e == nil {
-					found = true
-					break
-				}
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return !s.hasPending()
+	return hasNativeSession(s.baseDir) && !s.hasPending()
 }
 
 // RecordSuccess records the timestamp of a successful DRM operation.
@@ -230,8 +217,10 @@ func (s *SessionManager) TwoFAFilePath() string {
 
 // ReadStorefrontID reads {BaseDir}/STOREFRONT_ID.
 func (s *SessionManager) ReadStorefrontID() string {
-	if sf := readFile(filepath.Join(s.baseDir, "STOREFRONT_ID")); sf != "" {
-		return sf
+	if sessionTokenFilesAvailable(s.baseDir) {
+		if sf := readFile(filepath.Join(s.baseDir, "STOREFRONT_ID")); sf != "" {
+			return sf
+		}
 	}
 	_, sf := s.web()
 	return sf
@@ -259,8 +248,10 @@ func NormalizeStorefrontID(sf string) string {
 // refresh the token during the engine's lifetime, so callers must not
 // assume the value is immutable or cache it.
 func (s *SessionManager) ReadMusicToken() string {
-	if t := readFile(filepath.Join(s.baseDir, "MUSIC_TOKEN")); t != "" {
-		return t
+	if sessionTokenFilesAvailable(s.baseDir) {
+		if t := readFile(filepath.Join(s.baseDir, "MUSIC_TOKEN")); t != "" {
+			return t
+		}
 	}
 	t, _ := s.web()
 	return t

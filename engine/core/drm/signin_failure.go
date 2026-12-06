@@ -24,6 +24,7 @@ const (
 	FailNotStoreAccount    FailureKind = "not_store_account"
 	FailTimeout            FailureKind = "timeout"
 	FailSetup              FailureKind = "setup"
+	FailTokenUnavailable   FailureKind = "token_unavailable"
 	FailUnknown            FailureKind = "unknown"
 )
 
@@ -39,6 +40,9 @@ type SignInFailure struct {
 // are not readable from the library.
 func ClassifySignInError(err error) SignInFailure {
 	raw := strings.TrimPrefix(err.Error(), "authenticate: ")
+	if errors.Is(err, errFairPlayTokenUnavailable) {
+		return SignInFailure{Kind: FailTokenUnavailable, Message: raw}
+	}
 	if IsSetupError(err) {
 		return SignInFailure{Kind: FailSetup, Message: strings.TrimPrefix(raw, SetupErrorPrefix)}
 	}

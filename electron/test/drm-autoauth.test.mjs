@@ -55,6 +55,15 @@ test('a failure about this installation keeps the saved password', async () => {
     assert.deepEqual(await run(e), { outcome: 'kept', forgotten: 0 });
 });
 
+test('a token service outage keeps the saved password', async () => {
+    const e = engine({ statuses: [
+        { state: {} },
+        { state: { authentication: 'logging_in', fairplay: 'initializing' } },
+        { state: { authentication: 'failed' }, failure: { kind: 'token_unavailable' } },
+    ] });
+    assert.deepEqual(await run(e), { outcome: 'kept', forgotten: 0 });
+});
+
 test('a failure reported before this attempt began is ignored', async () => {
     const e = engine({ statuses: [{ state: {} }] });
     let n = 0;

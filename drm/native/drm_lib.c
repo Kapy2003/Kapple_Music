@@ -17,6 +17,7 @@
 #include "import.h"
 #include "drm_lib.h"
 #include "cmdline.h"
+#include "session_files.h"
 
 #ifdef _WIN32
 static int drm_windows_setenv(const char *name, const char *value, int overwrite)
@@ -73,8 +74,8 @@ extern char *get_account_storefront_id(struct shared_ptr reqCtx);
 extern char *get_dev_token(struct shared_ptr reqCtx);
 extern char *get_music_user_token(char *guid, char *authToken, struct shared_ptr reqCtx);
 extern char *get_guid(void);
-extern void  write_storefront_id(void);
-extern void  write_music_token(void);
+extern int   authenticate_account(struct shared_ptr ctx);
+extern int   save_account_tokens(const char *dir, const char *storefront, const char *music_token);
 extern int   offline_available(void);
 
 /* decrypt helpers */
@@ -118,84 +119,128 @@ static pthread_mutex_t g_init_mutex  = PTHREAD_MUTEX_INITIALIZER;
 
 /* ── drm_lib_init ───────────────────────────────────────────────────────────*/
 
-/* Fetch the storefront, developer and music tokens for the signed-in account (0 on success). */
-static int fetch_account_tokens(const drm_lib_config_t *cfg, struct shared_ptr reqCtx)
+static char *read_session_file(const char *base_dir, const char *name)
 {
-    g_storefront_id = get_account_storefront_id(reqCtx);
-    if (!g_storefront_id) {
-        fprintf(stderr, "[drm_lib] failed to get storefront ID\n");
-        snprintf(g_last_auth_error, 256, "Signed in, but Apple returned no storefront ID");
-        return -1;
+    char path[SESSION_FILE_PATH_SIZE];
+    if (!base_dir || session_file_path(path, sizeof(path), base_dir, name) != 0)
+        return NULL;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    int overflow = !feof(fp) && fgetc(fp) != EOF;
+    int err = ferror(fp);
+    fclose(fp);
+    if (err || overflow) return NULL;
+    buf[n] = '\0';
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
+                     buf[n - 1] == ' ' || buf[n - 1] == '\t'))
+        buf[--n] = '\0';
+    if (n == 0) return NULL;
+    return strdup(buf);
+}
+
+static char *read_cached_music_token(const char *base_dir, const char *storefront)
+{
+    if (!base_dir || !storefront || !storefront[0])
+        return NULL;
+    if (read_session_marker(base_dir) != SESSION_MARKER_READY)
+        return NULL;
+    char *cached_sf = read_session_file(base_dir, "STOREFRONT_ID");
+    if (!cached_sf || strcmp(cached_sf, storefront) != 0) {
+        free(cached_sf);
+        return NULL;
     }
-    DRM_DEBUG("[drm_lib] storefront_id=%s, get_dev_token\n", g_storefront_id);
-    g_dev_token = get_dev_token(reqCtx);
-#ifdef _WIN32
-    if (!g_dev_token && cfg->base_dir && !g_music_token) {
-        /* The device-token endpoint can be unavailable while an authenticated
-         * Music token from the app session is still usable. Try that cache
-         * before failing init. */
-        char tok_path[1024];
-        snprintf(tok_path, sizeof(tok_path), "%s/MUSIC_TOKEN", cfg->base_dir);
-        FILE *tf = fopen(tok_path, "r");
-        if (tf) {
-            char buf[8192];
-            size_t n = fread(buf, 1, sizeof(buf) - 1, tf);
-            fclose(tf);
-            buf[n] = '\0';
-            while (n > 0 && (buf[n-1] == '\n' || buf[n-1] == '\r' || buf[n-1] == ' ')) buf[--n] = '\0';
-            if (n > 0) {
-                g_music_token = strdup(buf);
-                fprintf(stderr, "[drm_lib] dev token unavailable; using cached MUSIC_TOKEN (%zu bytes)\n", n);
+    free(cached_sf);
+    return read_session_file(base_dir, "MUSIC_TOKEN");
+}
+
+/* A missing music token may need native account renewal. A missing developer
+ * token belongs to the token service and must never start a sign-in. During
+ * same-account session reuse, a ready cached MUSIC_TOKEN lets init survive a
+ * transient token-service outage. */
+static int fetch_account_tokens(const char *base_dir, int renew)
+{
+    char *dev = get_dev_token(reqCtx);
+    if (!dev || !dev[0]) {
+        free(dev);
+        if (renew && base_dir && read_session_marker(base_dir) == SESSION_MARKER_READY) {
+            char *sf = get_account_storefront_id(reqCtx);
+            char *cached_mt = read_cached_music_token(base_dir, sf);
+            if (sf && sf[0] && cached_mt) {
+                fprintf(stderr, "[drm_lib] dev token unavailable; using cached MUSIC_TOKEN\n");
+                g_storefront_id = sf;
+                g_dev_token = NULL;
+                g_music_token = cached_mt;
+                return DRM_INIT_OK;
             }
+            free(sf);
+            free(cached_mt);
+        }
+        return DRM_INIT_TOKEN_UNAVAILABLE;
+    }
+
+    char *sf = get_account_storefront_id(reqCtx);
+    char *guid = get_guid();
+    char *mt = guid ? get_music_user_token(guid, dev, reqCtx) : NULL;
+    free(guid);
+    if (renew && (!sf || !sf[0] || !mt || !mt[0])) {
+        int rc = authenticate_account(reqCtx);
+        if (rc != DRM_INIT_OK) {
+            free(sf);
+            free(dev);
+            free(mt);
+            if (rc == DRM_INIT_INVALID_ACCOUNT && base_dir &&
+                set_session_marker(base_dir, DRM_SESSION_INVALID) != 0) {
+                perror("[drm] save rejected-session marker");
+                snprintf(g_last_auth_error, 256, "Could not save the Apple Music session to disk.");
+                return DRM_INIT_PERSISTENCE;
+            }
+            if (rc == DRM_INIT_INVALID_ACCOUNT || rc == DRM_INIT_CANCELLED)
+                return rc;
+            return DRM_INIT_TOKEN_UNAVAILABLE;
+        }
+        free(sf);
+        free(mt);
+        sf = get_account_storefront_id(reqCtx);
+        guid = get_guid();
+        mt = guid ? get_music_user_token(guid, dev, reqCtx) : NULL;
+        free(guid);
+    }
+
+    if (renew && sf && sf[0] && (!mt || !mt[0])) {
+        free(mt);
+        mt = read_cached_music_token(base_dir, sf);
+        if (mt) {
+            fprintf(stderr, "[drm_lib] music token unavailable; using cached MUSIC_TOKEN\n");
+            g_storefront_id = sf;
+            g_dev_token = dev;
+            g_music_token = mt;
+            return DRM_INIT_OK;
         }
     }
-    if (!g_dev_token && !g_music_token) {
-        fprintf(stderr, "[drm_lib] failed to get dev token and no cached MUSIC_TOKEN is available\n");
-        snprintf(g_last_auth_error, 256, "Signed in, but Apple returned no dev token");
-        return -1;
-    }
-    if (g_dev_token) {
-        DRM_DEBUG("[drm_lib] dev_token ok, get_music_token\n");
-        g_music_token = get_music_user_token(get_guid(), g_dev_token, reqCtx);
-    }
-#else
-    if (!g_dev_token) {
-        fprintf(stderr, "[drm_lib] failed to get dev token\n");
-        snprintf(g_last_auth_error, 256, "Signed in, but Apple returned no dev token");
-        return -1;
-    }
-    DRM_DEBUG("[drm_lib] dev_token ok, get_music_token\n");
-    g_music_token = get_music_user_token(get_guid(), g_dev_token, reqCtx);
-#endif
-    if (!g_music_token && cfg->base_dir) {
-        /* createMusicToken failed (session may be expired) — fall back to the
-         * MUSIC_TOKEN stored in drm/files/ by the web-session path. */
-        char tok_path[1024];
-        snprintf(tok_path, sizeof(tok_path), "%s/MUSIC_TOKEN", cfg->base_dir);
-        FILE *tf = fopen(tok_path, "r");
-        if (tf) {
-            char buf[8192];
-            size_t n = fread(buf, 1, sizeof(buf) - 1, tf);
-            fclose(tf);
-            buf[n] = '\0';
-            while (n > 0 && (buf[n-1] == '\n' || buf[n-1] == '\r' || buf[n-1] == ' ')) buf[--n] = '\0';
-            if (n > 0) {
-                g_music_token = strdup(buf);
-                DRM_DEBUG("[drm_lib] music_token: using stored token from disk (%zu bytes)\n", n);
-            }
+
+    int rc = DRM_INIT_TOKEN_UNAVAILABLE;
+    if (sf && sf[0] && mt && mt[0]) {
+        rc = base_dir ? save_account_tokens(base_dir, sf, mt) : DRM_INIT_OK;
+        if (rc == DRM_INIT_OK) {
+            g_storefront_id = sf;
+            g_dev_token = dev;
+            g_music_token = mt;
+            return rc;
         }
     }
-    if (!g_music_token) {
-        fprintf(stderr, "[drm_lib] failed to get music token\n");
-        snprintf(g_last_auth_error, 256, "Signed in, but Apple returned no music token");
-        return -1;
-    }
-    return 0;
+
+    free(sf);
+    free(dev);
+    free(mt);
+    return rc;
 }
 
 static int drm_lib_init_impl(const drm_lib_config_t *cfg)
 {
     pthread_mutex_lock(&g_init_mutex);
+    g_last_auth_error[0] = '\0';
 
     /* Store callbacks before any library call so write_drm_state fires them */
     g_drm_auth_cb  = cfg->auth_cb;
@@ -218,7 +263,11 @@ static int drm_lib_init_impl(const drm_lib_config_t *cfg)
     /* Synthesise a fake args_info from cfg so the rest of main.c still works */
     memset(&args_info, 0, sizeof(args_info));
     if (cfg->base_dir) {
-        snprintf(g_base_dir_copy, sizeof(g_base_dir_copy), "%s", cfg->base_dir);
+        if (snprintf(g_base_dir_copy, sizeof(g_base_dir_copy), "%s", cfg->base_dir) >= (int)sizeof(g_base_dir_copy)) {
+            snprintf(g_last_auth_error, 256, "Apple Music session directory path is too long.");
+            pthread_mutex_unlock(&g_init_mutex);
+            return DRM_INIT_PERSISTENCE;
+        }
         args_info.base_dir_arg = g_base_dir_copy;
         args_info.base_dir_given = 1;
     }
@@ -278,18 +327,17 @@ static int drm_lib_init_impl(const drm_lib_config_t *cfg)
         return -1;
     }
 
-    /* Login if credentials supplied */
-    extern uint8_t login(struct shared_ptr ctx);
-    if (cfg->username && cfg->password) {
-        if (!login(reqCtx)) {
-            fprintf(stderr, "[drm_lib] login failed\n");
-            g_init_result = -1;
+    const int interactive = cfg->username && cfg->password;
+    int rc = interactive ? authenticate_account(reqCtx) : DRM_INIT_OK;
+    if (rc == DRM_INIT_OK)
+        rc = fetch_account_tokens(args_info.base_dir_arg, !interactive);
+    if (rc != DRM_INIT_OK) {
+        g_init_result = -1;
 #ifdef _WIN32
-            hybris_guest_fs_leave();
+        hybris_guest_fs_leave();
 #endif
-            pthread_mutex_unlock(&g_init_mutex);
-            return -1;
-        }
+        pthread_mutex_unlock(&g_init_mutex);
+        return rc;
     }
 
     /* Lease */
@@ -312,36 +360,6 @@ static int drm_lib_init_impl(const drm_lib_config_t *cfg)
     offlineFlag = offline_available();
     DRM_DEBUG("[drm_lib] offline=%d, get_storefront_id\n", offlineFlag);
 
-    /* Cache account tokens */
-    int trc = fetch_account_tokens(cfg, reqCtx);
-    if (trc != 0 && !(cfg->username && cfg->password)) {
-        /* No password to offer and the stored session did not give tokens: let the library renew the
-         * existing account on its own (AuthenticateFlow::runWithTimeout goes straight to
-         * _authenticateUsingExistingAccount when the account is known). Anything that would need the
-         * user is cancelled by credentialHandler, which finds no credentials. */
-        extern uint8_t login(struct shared_ptr ctx);
-        fprintf(stderr, "[drm_lib] stored session gave no tokens; trying a silent sign-in\n");
-        if (login(reqCtx))
-            trc = fetch_account_tokens(cfg, reqCtx);
-        else
-            snprintf(g_last_auth_error, 256, "Your Apple session has expired. Sign in again.");
-    }
-    if (trc != 0) {
-        g_init_result = -1;
-#ifdef _WIN32
-        hybris_guest_fs_leave();
-#endif
-        pthread_mutex_unlock(&g_init_mutex);
-        return -1;
-    }
-    DRM_DEBUG("[drm_lib] music_token ok\n");
-
-    if (cfg->base_dir) {
-        DRM_DEBUG("[drm_lib] write_storefront_id\n");
-        write_storefront_id();
-        DRM_DEBUG("[drm_lib] write_music_token\n");
-        write_music_token();
-    }
     DRM_DEBUG("[drm_lib] calling state_cb RUNNING\n");
 
     if (g_drm_state_cb)
@@ -366,6 +384,8 @@ int drm_lib_init(const drm_lib_config_t *cfg)
 
 static int drm_lib_login_impl(const char *username, const char *password)
 {
+    if (!username && !password)
+        return fetch_account_tokens(args_info.base_dir_arg, 1);
     if (!username || !password) return -1;
 
     extern char *amUsername, *amPassword;
@@ -376,34 +396,10 @@ static int drm_lib_login_impl(const char *username, const char *password)
     amPassword = g_pw_buf;
     amPasswordLen = strlen(g_pw_buf);
 
-    extern uint8_t login(struct shared_ptr ctx);
-    if (!login(reqCtx)) {
-        fprintf(stderr, "[drm_lib] login failed\n");
-        return -1;
-    }
-    DRM_DEBUG("[drm_lib] login ok\n");
+    int rc = authenticate_account(reqCtx);
+    if (rc != DRM_INIT_OK) return rc;
 
-    /* A sign-in into a running wrapper (another account, or one that expired) changes the account the
-     * cached tokens belong to: fetch them again, as drm_lib_init does after its own sign-in. */
-    char *sf = get_account_storefront_id(reqCtx);
-    if (!sf) {
-        snprintf(g_last_auth_error, 256, "Signed in, but Apple returned no storefront");
-        return -1;
-    }
-    g_storefront_id = sf;
-    char *dev = get_dev_token(reqCtx);
-    char *mt = dev ? get_music_user_token(get_guid(), dev, reqCtx) : NULL;
-    if (!mt) {
-        snprintf(g_last_auth_error, 256, "Signed in, but Apple returned no music token");
-        return -1;
-    }
-    g_dev_token = dev;
-    g_music_token = mt;
-    if (args_info.base_dir_arg) {
-        write_storefront_id();
-        write_music_token();
-    }
-    return 0;
+    return fetch_account_tokens(args_info.base_dir_arg, 0);
 }
 
 int drm_lib_login(const char *username, const char *password)
@@ -464,6 +460,8 @@ char *drm_lib_get_m3u8(unsigned long adam_id)
 
 char *drm_lib_get_account(void)
 {
+    if (args_info.base_dir_arg && read_session_marker(args_info.base_dir_arg) != SESSION_MARKER_READY)
+        return NULL;
     if (!g_storefront_id || !g_dev_token || !g_music_token)
         return NULL;
 

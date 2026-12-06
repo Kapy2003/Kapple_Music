@@ -87,6 +87,7 @@ static void setup_bionic_fs_base_win(void)
 #include "drm_hybris.h"
 #include "embedded_loader.h"
 #include "native/drm_lib.h"
+#include "native/session_files.h"
 
 /* ── Types for hybris functions ─────────────────────────────────────────────*/
 
@@ -128,6 +129,8 @@ static struct {
 
     int appmusic_available; /* libandroidappmusic.so loaded */
     int fairplay_inited;    /* hybris_fairplay_init() succeeded */
+    int fairplay_needs_tokens; /* a re-login changed accounts before tokens were published */
+    char fairplay_base_dir[SESSION_FILE_PATH_SIZE];
 } g_hybris = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .initialized = 0,
@@ -334,10 +337,18 @@ int hybris_fairplay_init(const char *base_dir, const char *device_info,
 {
     if (!g_hybris.initialized || !g_hybris.appmusic_available) return -1;
     if (g_hybris.fairplay_inited) {
-        /* Already initialized — if new credentials are supplied, log in now. */
-        if (username && password)
-            return aml_lib_login_guarded(username, password);
-        return 0;
+        if (strcmp(base_dir ? base_dir : "", g_hybris.fairplay_base_dir) != 0)
+            return DRM_INIT_FAILED;
+        int pending = base_dir && read_session_marker(base_dir) == SESSION_MARKER_PENDING;
+        if ((!username || !password) && !g_hybris.fairplay_needs_tokens && !pending)
+            return DRM_INIT_OK;
+
+        int rc = aml_lib_login_guarded(username, password);
+        if (rc == DRM_INIT_OK)
+            g_hybris.fairplay_needs_tokens = 0;
+        else if (base_dir)
+            g_hybris.fairplay_needs_tokens = read_session_marker(base_dir) != SESSION_MARKER_READY;
+        return rc;
     }
 
     drm_lib_config_t cfg;
@@ -352,7 +363,10 @@ int hybris_fairplay_init(const char *base_dir, const char *device_info,
     cfg.auth_ud = auth_ud;
 
     int rc = aml_lib_init_guarded(&cfg);
-    if (rc == 0) g_hybris.fairplay_inited = 1;
+    if (rc == DRM_INIT_OK) {
+        snprintf(g_hybris.fairplay_base_dir, sizeof(g_hybris.fairplay_base_dir), "%s", base_dir ? base_dir : "");
+        g_hybris.fairplay_inited = 1;
+    }
     return rc;
 }
 
@@ -369,7 +383,7 @@ extern volatile unsigned g_decrypt_epoch;
 
 void *hybris_open_kd_ctx_from_uri(const char *adam, const char *uri, unsigned *epoch)
 {
-    if (!g_hybris.initialized || !g_hybris.fairplay_inited) {
+    if (!g_hybris.initialized || !g_hybris.fairplay_inited || g_hybris.fairplay_needs_tokens) {
         fprintf(stderr, "[hybris] open_kd_ctx_from_uri: FairPlay session not ready\n");
         return NULL;
     }
@@ -393,7 +407,7 @@ void *hybris_open_kd_ctx_from_uri(const char *adam, const char *uri, unsigned *e
 
 int hybris_backend_decrypt(void *ctx, unsigned epoch, uint8_t *data, uint32_t len)
 {
-    if (!ctx || !data || !g_hybris.fairplay_inited) return -1;
+    if (!ctx || !data || !g_hybris.fairplay_inited || g_hybris.fairplay_needs_tokens) return -1;
     uint32_t whole = len & ~0xfU;
     if (whole == 0) return 0;
     pthread_mutex_lock(&g_fp_call_mutex);

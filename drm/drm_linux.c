@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include "native/session_files.h"
 
 /* ── Module state ─────────────────────────────────────────────────────────── */
 
@@ -131,6 +132,11 @@ char *drm_get_account(void)
     char mt_path[4096], sf_path[4096];
 
     pthread_mutex_lock(&g_init_lock);
+    enum session_marker marker = read_session_marker(g_base_dir);
+    if (marker != SESSION_MARKER_READY && marker != SESSION_MARKER_ABSENT) {
+        pthread_mutex_unlock(&g_init_lock);
+        return NULL;
+    }
     snprintf(mt_path, sizeof(mt_path), "%s/MUSIC_TOKEN", g_base_dir);
     snprintf(sf_path, sizeof(sf_path), "%s/STOREFRONT_ID", g_base_dir);
     pthread_mutex_unlock(&g_init_lock);

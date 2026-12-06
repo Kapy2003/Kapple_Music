@@ -25,6 +25,15 @@ int hybris_backend_init(
     const char *lib64_dir,
     const char *hybris_core_path);
 
+enum drm_init_result {
+    DRM_INIT_OK = 0,
+    DRM_INIT_FAILED = -1,
+    DRM_INIT_TOKEN_UNAVAILABLE = -3,
+    DRM_INIT_INVALID_ACCOUNT = -4,
+    DRM_INIT_CANCELLED = -5,
+    DRM_INIT_PERSISTENCE = -6,
+};
+
 /*
  * Start the FairPlay session (request context, login, playback lease and its
  * recovery state machine). Call once after hybris_backend_init().
@@ -35,7 +44,7 @@ int hybris_backend_init(
  * auth_cb is called with type "2fa" when Apple asks for a verification code;
  * it must block until the user has entered it (out_buf gets the 6 digits).
  *
- * Returns 0 on success, -1 on failure. Safe to call multiple times.
+ * Returns a drm_init_result. Safe to call multiple times.
  */
 int hybris_fairplay_init(const char *base_dir, const char *device_info,
                          const char *lib64_dir,

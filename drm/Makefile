@@ -157,8 +157,10 @@ $(TARGET): $(OBJS) $(HYBRIS_OBJS) $(NATIVE_OBJS) $(EMBED_BLOB_OBJS) $(EMBEDDED_L
 %.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-drm_hybris.o: drm_hybris.c drm_hybris.h embedded_loader.h native/drm_lib.h
+drm_hybris.o: drm_hybris.c drm_hybris.h embedded_loader.h native/drm_lib.h native/session_files.h
 	$(CC) $(HYBRIS_CFLAGS) -Wno-pedantic -c -o $@ $<
+
+drm_linux.o: native/session_files.h
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 

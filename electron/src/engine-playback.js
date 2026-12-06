@@ -31,6 +31,7 @@ import { avSyncAction } from './engine/av-sync.js';
 import { actualDurationSec, lengthDiffers, lengthAfterOverrun } from './engine/track-end.js';
 import { createAccountSheet } from './engine/account-sheet.js';
 import { signOutFlow } from './engine/sign-out.js';
+import { needsDirectPlayFallback, replaySkippedTrackChange } from './engine/direct-play.js';
 
 // Apple Account sheet (FairPlay sign-in + verification code), shared by the SSE
 // handler and Settings. The engine runs Apple's sign-in and asks for the code
@@ -5000,21 +5001,23 @@ async function _triggerDirectPlay(adamId, mk) {
         if (genStale(myGen)) return;
 
         // Only handle AAC (non-lossless, non-video) — let NPIDF handle other codecs.
-        if (sess.capabilities?.video || sess.codec !== 'aac') {
+        if (needsDirectPlayFallback(sess)) {
             _directPlayAdamId = null;
             deleteSession(sess.sessionId);
             setPlayState(PLAY_STATE.IDLE, 'direct:codec-fallback');
             // If NPIDF fired while _directPlayAdamId was set, handleTrackChange was short-
             // circuited (returned early via _htcConfirmDirectPlay). For ALAC/MV tracks the
-            // VLC/MV path must take over — re-call handleTrackChange with the saved item
-            // so the correct path runs now that we know the codec is not AAC.
+            // VLC/MV path must take over — re-call handleTrackChange(mk) now that we know
+            // the codec is not AAC.
             if (_htcSkippedItem) {
                 const pendingItem = _htcSkippedItem;
                 _htcSkippedItem = null;
-                const pendingId = pendingItem?.playParams?.catalogId
-                    ?? pendingItem?.attributes?.playParams?.catalogId
-                    ?? pendingItem?.id;
-                if (pendingId === adamId) handleTrackChange(pendingItem);
+                replaySkippedTrackChange({
+                    skippedItem: pendingItem,
+                    adamId,
+                    mk,
+                    onTrackChange: handleTrackChange,
+                });
             }
             return;
         }

@@ -31,6 +31,7 @@ import { avSyncAction } from './engine/av-sync.js';
 import { actualDurationSec, lengthDiffers, lengthAfterOverrun } from './engine/track-end.js';
 import { createAccountSheet } from './engine/account-sheet.js';
 import { signOutFlow } from './engine/sign-out.js';
+import { needsDirectPlayFallback, replaySkippedTrackChange } from './engine/direct-play.js';
 
 // Apple Account sheet (FairPlay sign-in + verification code), shared by the SSE
 // handler and Settings. The engine runs Apple's sign-in and asks for the code
@@ -429,7 +430,17 @@ let _kapplePendingII        = -1;   // item index to apply in NPIDF
 // the song/music-video distinction rides alongside in this map. Needed because
 // _kappleGoto's queue-rebuild has to name the right descriptor key, and an MV sent
 // as {songs:[id]} is not a valid catalog song. Playlists can mix both types.
+const _ITEM_TYPES_MAX = 5000;
 const _itemTypes = new Map(); // id → 'music-videos' | 'songs'
+
+function _setItemType(id, type) {
+    if (!id) return;
+    if (_itemTypes.has(id)) _itemTypes.delete(id);
+    _itemTypes.set(id, type);
+    if (_itemTypes.size > _ITEM_TYPES_MAX) {
+        _itemTypes.delete(_itemTypes.keys().next().value);
+    }
+}
 
 // Remember the type of every item MK hands us, so a later cross-container jump
 // can rebuild the queue with the correct descriptor.
@@ -438,7 +449,7 @@ function _recordItemTypes(mkItems) {
         const id = _extractItemId(it);
         if (!id) continue;
         const t = _extractItemType(it);
-        if (t) _itemTypes.set(id, _isVideoType(t) ? 'music-videos' : 'songs');
+        if (t) _setItemType(id, _isVideoType(t) ? 'music-videos' : 'songs');
     }
 }
 
@@ -3272,7 +3283,15 @@ async function startMVPipeline() {
         const BUFFER_AHEAD = 12; // seconds to buffer ahead of playhead
 
         const ms = new MediaSource();
-        myVid.src = URL.createObjectURL(ms);
+        const vsegUrl = URL.createObjectURL(ms);
+        let _vsegUrlRevoked = false;
+        const _revokeVsegUrl = () => {
+            if (_vsegUrlRevoked) return;
+            _vsegUrlRevoked = true;
+            URL.revokeObjectURL(vsegUrl);
+        };
+        ms.addEventListener('sourceopen', _revokeVsegUrl, { once: true });
+        myVid.src = vsegUrl;
 
         // Show spinner immediately — hides on canplay.
         _bufSpinner.style.display = 'block';
@@ -3598,6 +3617,7 @@ async function startMVPipeline() {
         // Stop the engine producer when this MV session ends (exit-button or track change).
         // Without this the goroutine keeps downloading MV fragments until GC.
         _abortCtrl.signal.addEventListener('abort', () => {
+            _revokeVsegUrl();
             stopFetchLoop();
             fetch(`${base}`, { method: 'DELETE' }).catch(() => {});
             _vsegSb = null;
@@ -4491,7 +4511,7 @@ async function _resolveSession(item, adamId, sf, mk) {
     const isVideo = _isVideoType(item.type);
     // NPIDF is the most reliable place to learn a track's type — record it so a
     // later cross-container jump rebuilds the queue with the right descriptor.
-    if (adamId) _itemTypes.set(adamId, isVideo ? 'music-videos' : 'songs');
+    if (adamId) _setItemType(adamId, isVideo ? 'music-videos' : 'songs');
     const losslessWanted = _engineCaps.lossless && _streamingQuality !== 'high-quality';
     if (!isVideo && losslessWanted && _nextAlacSession?.adamId === adamId) {
         const sess = _nextAlacSession.sess;
@@ -5000,21 +5020,23 @@ async function _triggerDirectPlay(adamId, mk) {
         if (genStale(myGen)) return;
 
         // Only handle AAC (non-lossless, non-video) — let NPIDF handle other codecs.
-        if (sess.capabilities?.video || sess.codec !== 'aac') {
+        if (needsDirectPlayFallback(sess)) {
             _directPlayAdamId = null;
             deleteSession(sess.sessionId);
             setPlayState(PLAY_STATE.IDLE, 'direct:codec-fallback');
             // If NPIDF fired while _directPlayAdamId was set, handleTrackChange was short-
             // circuited (returned early via _htcConfirmDirectPlay). For ALAC/MV tracks the
-            // VLC/MV path must take over — re-call handleTrackChange with the saved item
-            // so the correct path runs now that we know the codec is not AAC.
+            // VLC/MV path must take over — re-call handleTrackChange(mk) now that we know
+            // the codec is not AAC.
             if (_htcSkippedItem) {
                 const pendingItem = _htcSkippedItem;
                 _htcSkippedItem = null;
-                const pendingId = pendingItem?.playParams?.catalogId
-                    ?? pendingItem?.attributes?.playParams?.catalogId
-                    ?? pendingItem?.id;
-                if (pendingId === adamId) handleTrackChange(pendingItem);
+                replaySkippedTrackChange({
+                    skippedItem: pendingItem,
+                    adamId,
+                    mk,
+                    onTrackChange: handleTrackChange,
+                });
             }
             return;
         }
@@ -7479,7 +7501,7 @@ async function setup() {
                         if (/^\d{7,12}$/.test(numId)) {
                             aacCatalogId = numId;
                             if (_domWalkIsMV) {
-                                _itemTypes.set(aacCatalogId, 'music-videos');
+                                _setItemType(aacCatalogId, 'music-videos');
                                 aacSetQueueDesc = { musicVideo: aacCatalogId };
                             }
                             break;
@@ -7489,7 +7511,7 @@ async function setup() {
                         const mvM = el.href.match(/\/music-video\/[^/]+\/(\d{7,12})(?:[/?#]|$)/);
                         if (mvM) {
                             aacCatalogId = mvM[1];
-                            _itemTypes.set(aacCatalogId, 'music-videos');
+                            _setItemType(aacCatalogId, 'music-videos');
                             aacSetQueueDesc = { musicVideo: aacCatalogId };
                             break;
                         }
@@ -7515,7 +7537,7 @@ async function setup() {
                         // Type it now — _itemTypes has never seen this ID, and _kappleGoto's
                         // rebuild would otherwise send a music video as {songs:[id]}.
                         aacCatalogId = m[1];
-                        _itemTypes.set(aacCatalogId, 'music-videos');
+                        _setItemType(aacCatalogId, 'music-videos');
                         aacSetQueueDesc = { musicVideo: aacCatalogId };
                     } else if ((m = href.match(/\/song\/[^/]+\/(\d{7,12})(?:[/?#]|$)/))) {
                         aacCatalogId = m[1];
@@ -7776,7 +7798,7 @@ async function setup() {
                     // and the ID never gets into _itemTypes, causing _kappleGoto to treat
                     // the MV as a song and open the wrong session type.
                     if (swType === 'music-videos' || desc?.url?.includes('/music-video/')) {
-                        _itemTypes.set(startWithId, 'music-videos');
+                        _setItemType(startWithId, 'music-videos');
                     }
                     // A row click inside an album arrives as {url: .../album/<slug>/<id>, startWith:
                     // {id, type:'songs'}}. Queuing just that track makes MK expand the queue to
@@ -11474,7 +11496,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
     // Inject our SVG into one icon container and set up a guard observer that
     // re-injects the moment Glimmer replaces the container's children.
     // We NEVER mutate Apple's existing elements — CSS handles hiding the native SVG.
-    function _armContainer(container, svgHtml) {
+    function _armContainer(container, svgHtml, observers) {
         if (container._adamArmed) return;
         container._adamArmed = true;
 
@@ -11493,13 +11515,14 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
         const obs = new MutationObserver(() => {
             obs.disconnect();
             inject();
-            obs.observe(container, { childList: true, subtree: true });
+            if (container.isConnected) obs.observe(container, { childList: true, subtree: true });
         });
         obs.observe(container, { childList: true, subtree: true });
+        if (observers) observers.push(obs);
     }
 
     // Walk every button in `menu` and arm matching icon containers.
-    function injectMenuIcons(menu) {
+    function injectMenuIcons(menu, observers) {
         if (!menu) return;
         menu.querySelectorAll('button').forEach(btn => {
             const title = btn.title
@@ -11510,7 +11533,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
             // Container may be inside the button OR elsewhere in the same li.
             const container = btn.querySelector('.contextual-menu-item__icon-container')
                 || btn.closest('li')?.querySelector('.contextual-menu-item__icon-container');
-            if (container) _armContainer(container, svgHtml);
+            if (container) _armContainer(container, svgHtml, observers);
         });
     }
 
@@ -11800,23 +11823,30 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
                     if (trackInfo) startDownload(trackInfo);
                 }, true);
 
+                const observers = [];
                 const inner = new MutationObserver(() => {
-                    injectMenuIcons(node.querySelector('.contextual-menu'));
+                    injectMenuIcons(node.querySelector('.contextual-menu'), observers);
                     clampSubmenus(node);
                     setupSubmenuHover(node);
                 });
+                observers.push(inner);
                 inner.observe(node, { childList: true, subtree: true });
-                _menuObservers.set(node, inner);
                 // Initial injection — buttons may not be in DOM yet; retry once after paint.
-                setTimeout(() => {
-                    injectMenuIcons(node.querySelector('.contextual-menu'));
+                const timer = setTimeout(() => {
+                    if (!_menuObservers.has(node)) return;
+                    injectMenuIcons(node.querySelector('.contextual-menu'), observers);
                     setupSubmenuHover(node);
                 }, 80);
+                _menuObservers.set(node, { observers, timer });
             }
             for (const node of m.removedNodes) {
                 if (node.nodeType !== 1 || node.tagName !== 'AMP-CONTEXTUAL-MENU') continue;
-                const obs = _menuObservers.get(node);
-                if (obs) { obs.disconnect(); _menuObservers.delete(node); }
+                const entry = _menuObservers.get(node);
+                if (entry) {
+                    clearTimeout(entry.timer);
+                    for (const obs of entry.observers) obs.disconnect();
+                    _menuObservers.delete(node);
+                }
             }
         }
     }).observe(document.body, { childList: true });

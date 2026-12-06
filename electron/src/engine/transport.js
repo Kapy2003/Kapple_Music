@@ -48,3 +48,24 @@ export async function withNavigationDeadline(operation, ms = 6000) {
         })]);
     } finally { clearTimeout(timer); }
 }
+
+// Decide whether a MusicKit playbackStateDidChange observation should issue a
+// native VLC pause/resume command. Transient states (initial load, active seek)
+// are ignored so MusicKit's synthetic pause during <audio>.load() cannot cork
+// libvlc or desynchronise the transport controller.
+// Returns `true` (pause), `false` (resume), or `null` (no-op).
+export function syncPlaybackStateToTransport({
+    vlcMode,
+    loading,
+    seekFrozen,
+    postSeek,
+    paused,
+    state,
+    playingState,
+    pausedState,
+}) {
+    if (!vlcMode || loading || seekFrozen || postSeek) return null;
+    if (state === playingState) return paused ? false : null;
+    if (state === pausedState) return !paused ? true : null;
+    return null;
+}

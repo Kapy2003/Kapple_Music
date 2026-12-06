@@ -24,6 +24,7 @@ import { createLinkSchemeManager } from './link-schemes.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
+import { createPrefsStore } from './prefs-store.mjs';
 import { validBackstop, writeBackstop, clearCredentialsFlow } from './drm-signout.mjs';
 import { parseByteRange } from './range.mjs';
 import { shouldShowOffline, offlineHash } from './load-failure.mjs';
@@ -51,13 +52,7 @@ app.setPath('userData', path.join(CONFIG_DIR, 'electron-session'));
 // grew without bound (hundreds of MB past the cap).
 app.commandLine.appendSwitch('disk-cache-size', String(256 * 1024 * 1024));
 
-function loadPrefs() {
-    try { return JSON.parse(readFile(PREF_FILE, 'utf8')); } catch { return {}; }
-}
-function savePrefs(p) {
-    mkdirSync(CONFIG_DIR, { recursive: true });
-    writeFileAtomicSync(PREF_FILE, JSON.stringify(p, null, 2));
-}
+const { loadPrefs, savePrefs } = createPrefsStore(PREF_FILE);
 
 // ── Encrypted store ───────────────────────────────────────────────────────────
 // Per-key AES-256-GCM encryption via Electron safeStorage (OS keyring / DPAPI).

@@ -5,12 +5,18 @@ import { fileURLToPath } from 'node:url';
 
 const electronDir = path.dirname(fileURLToPath(import.meta.url));
 
+// The bundles are read and passed to executeJavaScript() on every page load, so strip
+// whitespace/comments and simplify syntax. Identifiers are left alone: logs, stack traces
+// and the bundle-sync freshness markers keep their real names.
+const minify = { minifyWhitespace: true, minifySyntax: true };
+
 async function run() {
     await esbuild.build({
         entryPoints: [path.join(electronDir, 'src/engine-playback.js')],
         outfile: path.join(electronDir, 'engine-bundle.js'),
         bundle: true,
         format: 'iife',
+        ...minify,
         logLevel: 'warning',
     });
 
@@ -20,6 +26,7 @@ async function run() {
         bundle: true,
         format: 'iife',
         globalName: '_kappleSSEMod',
+        ...minify,
         logLevel: 'warning',
     });
 
@@ -28,6 +35,7 @@ async function run() {
         outfile: path.join(electronDir, 'smart-cache-bundle.js'),
         bundle: true,
         format: 'iife',
+        ...minify,
         logLevel: 'warning',
     });
 

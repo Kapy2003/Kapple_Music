@@ -14,6 +14,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -43,6 +44,15 @@ test('engine-bundle.js is a valid injectable esbuild bundle', () => {
         assert.ok(b.includes(m), `engine-bundle.js missing "${m}" — stale; run \`npm run build:engine\``);
     }
 });
+
+// main.mjs injects each esbuild bundle as `try{<code>}catch(e){...}` inside one
+// executeJavaScript() string, so each must compile as a classic script in that wrapper
+// (minified output included: a trailing line comment or stray module syntax would break it).
+for (const b of ['engine-bundle.js', 'engine-sse-bundle.js', 'smart-cache-bundle.js']) {
+    test(`${b} compiles inside the injection wrapper`, () => {
+        assert.doesNotThrow(() => new vm.Script(`try{${read(b)}}catch(e){}`, { filename: b }));
+    });
+}
 
 test('engine-bundle.js matches its dist copy', (t) => {
     const distPath = 'dist/linux-unpacked/resources/engine-bundle.js';

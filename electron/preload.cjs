@@ -132,6 +132,7 @@ if (IS_APPLE_MUSIC) {
     // DRM credential persistence (safeStorage in main)
     drmSaveCredentials:  (c)     => ipcRenderer.invoke('drm:save-credentials', c),
     drmSavedEmail:       ()      => ipcRenderer.invoke('drm:saved-email'),
+    drmCanRememberPassword: ()   => ipcRenderer.invoke('drm:can-remember-password'),
     drmClearCredentials: (o)     => ipcRenderer.invoke('drm:clear-credentials', { reload: o?.reload !== false, backstop: o?.backstop ?? null }),
     lastfmStatus:         ()      => ipcRenderer.invoke('lastfm:status'),
     lastfmSetCredentials: (c)     => ipcRenderer.invoke('lastfm:set-credentials', c),

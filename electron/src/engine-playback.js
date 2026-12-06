@@ -42,6 +42,7 @@ let _pendingCredentials = null; // kept until Apple accepts the sign-in, then sa
 function _accountSheet() {
     return _accountSheetInstance ??= createAccountSheet({
         savedEmail: () => window.kappleBridge?.drmSavedEmail?.() ?? '',
+        canRememberPassword: () => window.kappleBridge?.drmCanRememberPassword?.() ?? true,
         openUrl: (url) => window.kappleBridge?.openExternal?.(url),
         signIn: async (email, password, remember) => {
             try {

@@ -66,6 +66,25 @@ test('the password is only remembered when the box is ticked', async () => {
     }
 });
 
+test('with no system keyring the remember box is disabled and says why', async () => {
+    const { sheet, calls, dlg } = setup({ canRememberPassword: async () => false });
+    await sheet.openSignIn();
+    const [email, pass, box] = inputs(dlg);
+    assert.equal(box.disabled, true);
+    assert.match(dlg().textContent, /No system keyring found, so your password won’t be saved\./);
+    email.value = 'me@example.com'; pass.value = 'secret'; box.checked = true;
+    dlg().find(e => e.tag === 'button' && e.className === 'primary')[0].click();
+    await tick();
+    assert.deepEqual(calls[0], ['signIn', 'me@example.com', 'secret', false], 'never asks to remember');
+});
+
+test('with a keyring the remember box is enabled and no keyring note is shown', async () => {
+    const { sheet, dlg } = setup({ canRememberPassword: async () => true });
+    await sheet.openSignIn();
+    assert.equal(inputs(dlg)[2].disabled, false);
+    assert.doesNotMatch(dlg().textContent, /No system keyring/);
+});
+
 test('a classified failure shows Apple’s reason and a link to fix it', async () => {
     const { sheet, calls, dlg } = setup();
     await sheet.openSignIn();

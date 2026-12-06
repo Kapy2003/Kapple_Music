@@ -37,6 +37,7 @@ const STYLE = `
 #kapple-account .msg button.link{min-width:0;height:auto;padding:0;background:none;box-shadow:none;color:#ff9a94;text-decoration:underline;cursor:pointer;font:inherit}
 #kapple-account .remember{display:flex;align-items:center;gap:6px;align-self:flex-start;margin:10px 2px 0;font-size:12px;color:rgba(235,235,245,.6)}
 #kapple-account .remember input{accent-color:#fc3c44;margin:0}
+#kapple-account .remember.off{color:rgba(235,235,245,.38)}
 #kapple-account .digits{display:flex;gap:7px;align-items:center;justify-content:center;margin:2px 0 0}
 #kapple-account .digits .sep{width:8px;height:1px;background:rgba(255,255,255,.25);margin:0 2px}
 #kapple-account .digits input{width:38px;height:46px;box-sizing:border-box;padding:0;border:0;border-radius:7px;text-align:center;
@@ -92,13 +93,14 @@ function el(doc, tag, props = {}, ...children) {
  * `submitCode(code)` resolves to true when the engine accepted the code;
  * `onDone()` runs after sign-in finishes; `onCancel()` runs when the user cancels a
  * sign-in the engine is already running (waiting for Apple or for the code), so it can
- * be stopped. `savedEmail()` gives the account signed in before (pre-fills the form); `openUrl(url)`
+ * be stopped. `savedEmail()` gives the account signed in before (pre-fills the form); `canRememberPassword()`
+ * resolves false when there is no system keyring to keep the password in (the box is then disabled); `openUrl(url)`
  * opens a help link. Feed DRM snapshots to `onSnapshot`. `fetchSnapshot()` (optional) reads the current
  * snapshot; while the sheet is open it is polled, so an outcome whose event was missed (a dropped
  * event stream) still ends the "Signing In…" wait.
  */
-export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onCancel = () => { }, fetchSnapshot = null, pollMs = 4000, savedEmail = async () => '', openUrl = () => { }, doc = globalThis.document }) {
-    let dlg = null, view = null, busy = false, poll = null, remember = null;
+export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onCancel = () => { }, fetchSnapshot = null, pollMs = 4000, savedEmail = async () => '', canRememberPassword = async () => true, openUrl = () => { }, doc = globalThis.document }) {
+    let dlg = null, view = null, busy = false, poll = null, remember = null, keyring = true;
     let challengeId = null, submittedId = null, dismissedId = null;
     let inputs = [], msg = null, primary = null;
     let hidePassword = () => { };
@@ -178,7 +180,8 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
         hidePassword = () => reveal(false);
         msg = el(doc, 'div', { class: 'msg', 'aria-live': 'polite' });
         remember = el(doc, 'input', { type: 'checkbox', id: 'kapple-account-remember' });
-        const rememberRow = el(doc, 'label', { class: 'remember', htmlFor: 'kapple-account-remember' }, remember, ' Remember password on this computer');
+        remember.disabled = !keyring;
+        const rememberRow = el(doc, 'label', { class: keyring ? 'remember' : 'remember off', htmlFor: 'kapple-account-remember' }, remember, ' Remember password on this computer');
         primary = button('Sign In', { isPrimary: true, onClick: submitSignIn });
         render(
             [el(doc, 'h1', { id: 'kapple-account-title' }, knownEmail ? 'Sign-In Required' : 'Sign in with your Apple Account'),
@@ -187,6 +190,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
                 : 'Lossless and Hi-Res Lossless use Apple’s FairPlay, which needs its own sign-in.')],
             [el(doc, 'div', { class: 'group' }, email, el(doc, 'div', { class: 'pw' }, pass, eye)),
                 rememberRow,
+            ...(keyring ? [] : [el(doc, 'div', { class: 'note' }, 'No system keyring found, so your password won’t be saved.')]),
             el(doc, 'div', { class: 'note' }, 'Enter your Apple ID email (e.g. user@gmail.com or @icloud.com) or phone number with country code. Your password is sent only to Apple.'),
                 msg],
             [button('Cancel', { onClick: cancel }), primary],
@@ -213,7 +217,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
         }
         setBusy(true, 'Signing In…');
         let res;
-        try { res = await signIn(rawUser, inputs[1].value, !!remember?.checked); }
+        try { res = await signIn(rawUser, inputs[1].value, keyring && !!remember?.checked); }
         catch (e) { res = { ok: false, error: e?.message }; }
         if (view !== 'signin') return; // moved on to the code meanwhile
         if (!res?.ok) { setBusy(false); setMessage(res?.error || 'Could not sign in. Try again.', true); }
@@ -333,6 +337,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
     async function openSignIn() {
         let email = '';
         try { email = (await savedEmail()) || ''; } catch { /* no saved account: plain form */ }
+        try { keyring = (await canRememberPassword()) !== false; } catch { keyring = true; /* main refuses anyway */ }
         showSignIn('', { email });
     }
 

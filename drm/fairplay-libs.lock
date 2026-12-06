@@ -5,6 +5,9 @@
 # alter what users install. To bump: change the commits, then regenerate the
 # hashes with `sha256sum` over the new files.
 source https://raw.githubusercontent.com/WorldObservationLog/wrapper/2fd7e0eaef081f93cf687428b965674937832ba4/rootfs/system/lib64
+# Same commit through github.com (verified to serve every pinned file below). It redirects
+# to raw.githubusercontent.com, so it helps with a flaky first hop, not a raw CDN outage.
+source https://github.com/WorldObservationLog/wrapper/raw/2fd7e0eaef081f93cf687428b965674937832ba4/rootfs/system/lib64
 source https://raw.githubusercontent.com/Kapy2003/wrapper/7402034f56dc63e34cea41fb93149d5a6e7c295e/rootfs/system/lib64
 0a575431868e40ddb29e9e0bac7a4993d6e05971b45403cabe358c081b54a36e  libandroidappmusic.so
 9814b756ae173a546eb12bf1019746f14b17a6546806445ff67f75b0aba8856a  libBlocksRuntime.so

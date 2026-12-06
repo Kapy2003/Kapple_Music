@@ -133,6 +133,9 @@ if (IS_APPLE_MUSIC) {
     drmSaveCredentials:  (c)     => ipcRenderer.invoke('drm:save-credentials', c),
     drmSavedEmail:       ()      => ipcRenderer.invoke('drm:saved-email'),
     drmClearCredentials: (o)     => ipcRenderer.invoke('drm:clear-credentials', { reload: o?.reload !== false, backstop: o?.backstop ?? null }),
+    // FairPlay library download (Linux): { status, failed, error }; retry resolves with the outcome.
+    fairplaySetupStatus: ()      => ipcRenderer.invoke('fairplay:setup-status'),
+    fairplaySetupRetry:  ()      => ipcRenderer.invoke('fairplay:setup-retry'),
     lastfmStatus:         ()      => ipcRenderer.invoke('lastfm:status'),
     lastfmSetCredentials: (c)     => ipcRenderer.invoke('lastfm:set-credentials', c),
     lastfmAuth:           ()      => ipcRenderer.invoke('lastfm:auth'),

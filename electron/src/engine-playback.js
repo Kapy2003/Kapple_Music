@@ -9915,6 +9915,37 @@ window.kappleGetQueueInfo = function () {
             valEls.push({ el: v, noDot: !!row.noDot });
             stBody.appendChild(makeRow(row.label, v, row.subtitle, isLast));
         });
+        // FairPlay library download (Linux): which files failed, and a Retry that re-runs it. AAC keeps playing.
+        const setupRow = document.createElement('div');
+        stBody.appendChild(setupRow);
+        function renderSetup(s) {
+            setupRow.innerHTML = '';
+            setupRow.style.cssText = '';
+            if (s?.status !== 'failed' && s?.status !== 'downloading') return;
+            setupRow.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 0 10px;border-top:0.5px solid rgba(255,255,255,0.07);';
+            const txt = document.createElement('div');
+            txt.style.cssText = FF + 'flex:1;font-size:11px;line-height:1.4;color:' +
+                (s.status === 'failed' ? '#ff6961' : 'rgba(255,255,255,0.5)') + ';';
+            if (s.status === 'downloading') {
+                txt.append(spinner(), 'Downloading the lossless (FairPlay) libraries…');
+                setupRow.appendChild(txt);
+                return;
+            }
+            const failed = Array.isArray(s.failed) ? s.failed : [];
+            const names = failed.length > 3 ? `${failed.slice(0, 3).join(', ')} and ${failed.length - 3} more` : failed.join(', ');
+            txt.textContent = `Lossless is off: ${names || 'the FairPlay libraries'} could not be downloaded. AAC playback still works.`;
+            txt.title = [s.error, failed.join(', ')].filter(Boolean).join(': ');
+            const retry = makeBtn('Retry');
+            retry.style.fontSize = '12px';
+            retry.style.padding = '4px 10px';
+            retry.onclick = async () => {
+                renderSetup({ status: 'downloading', failed: [] });
+                const r = await window.kappleBridge?.fairplaySetupRetry?.().catch(() => null);
+                renderSetup(r ?? s);
+            };
+            setupRow.append(txt, retry);
+        }
+        window.kappleBridge?.fairplaySetupStatus?.().then(renderSetup).catch(() => {});
         const refreshRow = document.createElement('div');
         refreshRow.style.cssText = 'padding:10px 0;border-top:0.5px solid rgba(255,255,255,0.07);margin-top:2px;';
         const refreshBtn = makeBtn('Refresh');
@@ -9929,6 +9960,7 @@ window.kappleGetQueueInfo = function () {
         if (!isResolved(drm)) {
             const poll = setInterval(async () => {
                 if (!wrap.isConnected) { clearInterval(poll); return; }
+                window.kappleBridge?.fairplaySetupStatus?.().then(renderSetup).catch(() => {});
                 const d = await fetchDRM().catch(() => null);
                 if (!d) return;
                 renderStatusRows(d).forEach((row, i) => applyStatusRow(valEls[i].el, row));

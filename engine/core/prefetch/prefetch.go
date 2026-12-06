@@ -345,13 +345,17 @@ func (q *workQueue) depth() int {
 
 // ── Scheduler ─────────────────────────────────────────────────────────────────
 
+type prewarmKey struct {
+	assetID    string
+	storefront string
+	lossless   bool
+}
+
 // preWarmedEntry holds a session opened by a prefetch worker.
 // Real playback can claim it to skip the webplayback API round-trip entirely.
 type preWarmedEntry struct {
 	sessionID string
 	expiresAt time.Time
-	lossless  bool                 // true when the session was opened with Lossless=true
-	req       playback.OpenRequest // stored so we can re-warm on expiry
 }
 
 const preWarmTTL = 15 * time.Minute
@@ -366,9 +370,9 @@ type Scheduler struct {
 
 	mu         sync.RWMutex
 	jobs       map[string]*WarmJob
-	dedup      map[string]bool           // assetId → currently in-flight
-	preWarmed  map[string]preWarmedEntry // assetId → pre-opened session (consumed on first use)
-	generation atomic.Int64              // increments with each Submit call
+	dedup      map[prewarmKey]bool           // currently in-flight
+	preWarmed  map[prewarmKey]preWarmedEntry // owned by the scheduler until removed
+	generation atomic.Int64                  // increments with each Submit call
 
 	wq *workQueue
 
@@ -408,8 +412,8 @@ func NewScheduler(pm *playback.Manager, token, mut func() string, sink EventSink
 		mut:        mut,
 		sink:       sink,
 		jobs:       make(map[string]*WarmJob),
-		dedup:      make(map[string]bool),
-		preWarmed:  make(map[string]preWarmedEntry),
+		dedup:      make(map[prewarmKey]bool),
+		preWarmed:  make(map[prewarmKey]preWarmedEntry),
 		wq:         newWorkQueue(),
 		latencies:  ring.New(200),
 		queueWaits: ring.New(200),
@@ -447,7 +451,9 @@ const rewarmTimeout = 90 * time.Second
 // have exited or after a bounded wait.
 func (s *Scheduler) Stop() {
 	s.stopOnce.Do(func() {
+		s.mu.Lock()
 		s.stopRoot()
+		s.mu.Unlock()
 		s.wq.close()
 		done := make(chan struct{})
 		go func() { s.workerWG.Wait(); close(done) }()
@@ -608,27 +614,25 @@ func (s *Scheduler) Status(id string) (WarmJob, bool) {
 func (s *Scheduler) Cancel(id string) bool {
 	s.mu.RLock()
 	j, ok := s.jobs[id]
+	if ok {
+		j.cancel()
+	}
 	s.mu.RUnlock()
 	if !ok {
 		return false
 	}
-	j.cancel()
 	s.emit(Event{Kind: EventJobCancelled, JobID: id, Generation: j.Generation})
 	return true
 }
 
-// TakePreWarmed returns and removes the pre-opened session ID for assetID
-// when its quality tier (lossless vs. AAC) matches the caller's request,
-// allowing real playback to skip the webplayback API round-trip (~1–3 s).
-// Returns ("", false) if no matching session exists or it has expired.
-// A mismatched-quality or expired entry is released and a background re-warm
-// is kicked off so subsequent requests benefit from a fresh session.
-func (s *Scheduler) TakePreWarmed(assetID string, lossless bool) (sessionID string, ok bool) {
+// TakePreWarmed transfers ownership of a pre-opened session to playback.
+// The asset, storefront and quality tier must match. Expired entries are
+// released and re-warmed in the background.
+func (s *Scheduler) TakePreWarmed(assetID, storefront string, lossless bool) (sessionID string, ok bool) {
+	key := prewarmKey{assetID: assetID, storefront: storefront, lossless: lossless}
 	s.mu.Lock()
-	entry, found := s.preWarmed[assetID]
-	if found {
-		delete(s.preWarmed, assetID)
-	}
+	entry, found := s.preWarmed[key]
+	delete(s.preWarmed, key)
 	s.mu.Unlock()
 	if !found {
 		return "", false
@@ -636,19 +640,7 @@ func (s *Scheduler) TakePreWarmed(assetID string, lossless bool) (sessionID stri
 	if time.Now().After(entry.expiresAt) {
 		if s.pm != nil {
 			s.pm.Release(entry.sessionID)
-			go s.rewarm(entry)
-		}
-		return "", false
-	}
-	if entry.lossless != lossless {
-		// Quality mismatch — release this session; the caller will open fresh.
-		// Re-warm with the correct quality so the next request can benefit.
-		if s.pm != nil {
-			s.pm.Release(entry.sessionID)
-			newEntry := entry
-			newEntry.lossless = lossless
-			newEntry.req.Lossless = lossless
-			go s.rewarm(newEntry)
+			go s.rewarm(key)
 		}
 		return "", false
 	}
@@ -656,7 +648,7 @@ func (s *Scheduler) TakePreWarmed(assetID string, lossless bool) (sessionID stri
 }
 
 // rewarm opens a fresh session for an expired pre-warmed entry and stores it.
-func (s *Scheduler) rewarm(entry preWarmedEntry) {
+func (s *Scheduler) rewarm(key prewarmKey) {
 	select {
 	case s.rewarmSem <- struct{}{}:
 		defer func() { <-s.rewarmSem }()
@@ -665,27 +657,30 @@ func (s *Scheduler) rewarm(entry preWarmedEntry) {
 	}
 	ctx, cancel := context.WithTimeout(s.root(), rewarmTimeout)
 	defer cancel()
-	req := entry.req
-	req.Token = s.token()
-	req.MUT = s.mut()
-	req.Private = true // see warm(): prefetch must own its sessions exclusively
-	sess, err := s.pm.Open(ctx, req)
+	if ctx.Err() != nil {
+		return
+	}
+	sess, err := s.pm.Open(ctx, playback.OpenRequest{
+		AssetID:    key.assetID,
+		Storefront: key.storefront,
+		Token:      s.token(),
+		MUT:        s.mut(),
+		Lossless:   key.lossless,
+		Private:    true,
+	})
 	if err != nil {
 		return
 	}
 	s.mu.Lock()
-	// Only store if nothing else has already populated this slot (race-safe).
-	if _, exists := s.preWarmed[entry.req.AssetID]; !exists {
-		s.preWarmed[entry.req.AssetID] = preWarmedEntry{
-			sessionID: sess.ID,
-			expiresAt: time.Now().Add(preWarmTTL),
-			lossless:  entry.req.Lossless, // must match req, or TakePreWarmed mismatches forever
-			req:       entry.req,
-		}
-	} else {
-		s.pm.Release(sess.ID)
+	// Preserve any newer entry and reject a result that finished during shutdown.
+	_, exists := s.preWarmed[key]
+	if ctx.Err() == nil && !exists {
+		s.preWarmed[key] = preWarmedEntry{sessionID: sess.ID, expiresAt: time.Now().Add(preWarmTTL)}
+		s.mu.Unlock()
+		return
 	}
 	s.mu.Unlock()
+	s.pm.Release(sess.ID)
 }
 
 // PruneExpiredPreWarmed releases pre-warmed sessions that were never claimed.
@@ -694,10 +689,10 @@ func (s *Scheduler) PruneExpiredPreWarmed() {
 	now := time.Now()
 	s.mu.Lock()
 	var ids []string
-	for assetID, entry := range s.preWarmed {
+	for key, entry := range s.preWarmed {
 		if now.After(entry.expiresAt) {
 			ids = append(ids, entry.sessionID)
-			delete(s.preWarmed, assetID)
+			delete(s.preWarmed, key)
 		}
 	}
 	s.mu.Unlock()
@@ -717,14 +712,11 @@ func (s *Scheduler) PrewarmCount() int {
 // ClearPreWarmed releases all pre-warmed sessions and removes them from the map.
 func (s *Scheduler) ClearPreWarmed() {
 	s.mu.Lock()
-	ids := make([]string, 0, len(s.preWarmed))
-	for _, entry := range s.preWarmed {
-		ids = append(ids, entry.sessionID)
-	}
-	s.preWarmed = make(map[string]preWarmedEntry)
+	entries := s.preWarmed
+	s.preWarmed = make(map[prewarmKey]preWarmedEntry)
 	s.mu.Unlock()
-	for _, id := range ids {
-		s.pm.Release(id)
+	for _, entry := range entries {
+		s.pm.Release(entry.sessionID)
 	}
 }
 
@@ -797,9 +789,14 @@ func (s *Scheduler) warm(item *workItem) {
 	default:
 	}
 
-	// Dedup: skip if the same asset is already warming on another worker.
+	sf := item.track.Storefront
+	if sf == "" {
+		sf = "us"
+	}
+	key := prewarmKey{assetID: item.track.AssetID, storefront: sf, lossless: item.lossless}
+	// Dedup: skip if the same session is already warming on another worker.
 	s.mu.Lock()
-	if s.dedup[item.track.AssetID] {
+	if s.dedup[key] {
 		s.mu.Unlock()
 		job.skipCancelled()
 		s.dedupHits.Add(1)
@@ -807,12 +804,12 @@ func (s *Scheduler) warm(item *workItem) {
 		s.checkJobDone(job)
 		return
 	}
-	s.dedup[item.track.AssetID] = true
+	s.dedup[key] = true
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
-		delete(s.dedup, item.track.AssetID)
+		delete(s.dedup, key)
 		s.mu.Unlock()
 	}()
 
@@ -820,11 +817,6 @@ func (s *Scheduler) warm(item *workItem) {
 	job.startOne()
 	s.activeWorkers.Add(1)
 	defer s.activeWorkers.Add(-1)
-
-	sf := item.track.Storefront
-	if sf == "" {
-		sf = "us"
-	}
 
 	startedAt := time.Now()
 	var lastErr error
@@ -852,8 +844,8 @@ func (s *Scheduler) warm(item *workItem) {
 		}
 
 		// Private: a shared Open can return the very session playback is using;
-		// the scheduler later Releases pre-warmed sessions (expiry, quality
-		// mismatch, cache clear), which would delete it from under playback.
+		// the scheduler later releases unclaimed sessions (expiry, cache clear),
+		// which would delete a shared session from under playback.
 		sess, err := s.pm.Open(item.ctx, playback.OpenRequest{
 			AssetID:    item.track.AssetID,
 			Storefront: sf,
@@ -883,32 +875,34 @@ func (s *Scheduler) warm(item *workItem) {
 		// so the real POST /api/v1/playback handler can reuse it immediately,
 		// skipping its own webplayback API round-trip.
 		s.mu.Lock()
-		prev, hadPrev := s.preWarmed[item.track.AssetID]
-		s.preWarmed[item.track.AssetID] = preWarmedEntry{
-			sessionID: sess.ID,
-			expiresAt: time.Now().Add(preWarmTTL),
-			lossless:  item.lossless,
-			req: playback.OpenRequest{
-				AssetID:    item.track.AssetID,
-				Storefront: sf,
-				Lossless:   item.lossless,
-			},
+		if item.ctx.Err() != nil {
+			s.mu.Unlock()
+			s.pm.Release(sess.ID)
+			job.finishCancelled()
+			s.totalCancelled.Add(1)
+			s.checkJobDone(job)
+			return
 		}
+		prev, hadPrev := s.preWarmed[key]
+		s.preWarmed[key] = preWarmedEntry{sessionID: sess.ID, expiresAt: time.Now().Add(preWarmTTL)}
 		s.mu.Unlock()
-		if hadPrev && prev.sessionID != sess.ID {
-			s.pm.Release(prev.sessionID) // superseded: private, so nobody else holds it
+		if hadPrev {
+			s.pm.Release(prev.sessionID)
 		}
 
 		// Guard against a cancellation that raced with the Open completion.
 		select {
 		case <-item.ctx.Done():
-			// Job was cancelled — release the session we just opened.
+			// The worker can release the session only if it still owns the entry.
 			s.mu.Lock()
-			if cur, ok := s.preWarmed[item.track.AssetID]; ok && cur.sessionID == sess.ID {
-				delete(s.preWarmed, item.track.AssetID)
+			owns := s.preWarmed[key].sessionID == sess.ID
+			if owns {
+				delete(s.preWarmed, key)
 			}
 			s.mu.Unlock()
-			s.pm.Release(sess.ID)
+			if owns {
+				s.pm.Release(sess.ID)
+			}
 			job.finishCancelled()
 			s.totalCancelled.Add(1)
 			s.checkJobDone(job)

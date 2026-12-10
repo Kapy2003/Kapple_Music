@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"engine/core/vlc"
 	"engine/internal/vlog"
@@ -67,6 +69,7 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session not found or expired", http.StatusNotFound)
 		return
 	}
+	loadGeneration := s.vlcGate.beginLoad()
 	// The player is about to wait on this session's bytes: let its download go first.
 	// Nothing to protect when the file is cached or the download is already well ahead.
 	hold := true
@@ -87,24 +90,62 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 	if src == nil {
 		s.alac.done(req.SessionID) // served over HTTP (no cache); nothing of ours to wait for
 	}
+	var load func() error
 	if src != nil {
 		vlog.Printf("[vlc] load in-process session=%s startMs=%d", req.SessionID, req.StartMs)
-		err = s.vlcPlayer.LoadSource(src)
+		// Do not let libvlc start decoding on the first few hundred kilobytes.
+		// An active StreamingReader supplies data as the foreground download
+		// grows; starting sooner makes VLC alternate between decoding and running
+		// dry, audible as sputtering at the beginning of an ALAC track.
+		if prebuffer, ok := src.(interface {
+			WaitForBytes(context.Context, int64) error
+		}); ok {
+			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			defer cancel()
+			const vlcStartupBytes = 512 << 10
+			err := prebuffer.WaitForBytes(ctx, vlcStartupBytes)
+			if r.Context().Err() != nil {
+				src.Abort()
+				src.Close()
+				s.alac.done(req.SessionID)
+				return
+			}
+			if err != nil && err != context.DeadlineExceeded {
+				src.Abort()
+				src.Close()
+				s.alac.done(req.SessionID)
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		}
+		load = func() error { return s.vlcPlayer.LoadSource(src) }
 	} else {
 		url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/playback/%s/audio", s.port, req.SessionID)
 		log.Printf("[vlc] load url=%s startMs=%d (no disk cache)", url, req.StartMs)
-		err = s.vlcPlayer.Load(url)
+		load = func() error { return s.vlcPlayer.Load(url) }
 	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	attached, loadErr := s.vlcGate.loadIfCurrent(loadGeneration, req.SessionID, func() error {
+		if err := load(); err != nil {
+			return err
+		}
+		if req.StartMs > 0 {
+			s.vlcPlayer.SetTime(req.StartMs)
+			log.Printf("[vlc] SetTime startMs=%d queued after load", req.StartMs)
+		}
+		return nil
+	})
+	if !attached {
+		if src != nil {
+			src.Abort()
+			src.Close()
+			s.alac.done(req.SessionID)
+		}
+		http.Error(w, "load superseded", http.StatusConflict)
 		return
 	}
-	s.vlcGate.set(req.SessionID)
-	// If a specific start position was requested, seek there after VLC reaches
-	// playing state. SetTime is async and polls until VLC is ready.
-	if req.StartMs > 0 {
-		s.vlcPlayer.SetTime(req.StartMs)
-		log.Printf("[vlc] SetTime startMs=%d queued after load", req.StartMs)
+	if loadErr != nil {
+		http.Error(w, loadErr.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -180,8 +221,7 @@ func (s *APIServer) handleVLCStop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "libvlc not available", http.StatusServiceUnavailable)
 		return
 	}
-	s.vlcGate.clear()
-	s.vlcPlayer.Stop()
+	s.vlcGate.stop(s.vlcPlayer.Stop)
 	w.WriteHeader(http.StatusOK)
 }
 

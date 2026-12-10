@@ -33,7 +33,10 @@ describe('Bugfix regressions', () => {
     it('main.mjs checks updates once without auto-download, preserves lossless libs on update, and quits cleanly', () => {
         const main = fs.readFileSync(path.join(root, 'main.mjs'), 'utf8');
         assert.match(main, /let _updateCheckPromise = null;/);
+        assert.match(main, /const p = Promise\.resolve\(\)\.then\(async \(\) => \{/);
         assert.match(main, /startBackgroundUpdate\(win,\s*false,\s*\{\s*download:\s*false\s*\}\)/);
+        assert.match(main, /Standalone Flatpak bundles cannot update automatically/);
+        assert.match(main, /if \(info\.isFlatpak\)/);
         assert.match(main, /ipcMain\.handle\('updater:download'/);
         assert.match(main, /existsSync\(updatePath\)/);
         assert.match(main, /spawn\('bash',\s*\['-c',\s*script,\s*'_',\s*String\(process\.pid\),\s*updatePath,\s*process\.execPath\]/);

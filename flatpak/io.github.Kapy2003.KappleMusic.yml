@@ -1,0 +1,52 @@
+app-id: io.github.Kapy2003.KappleMusic
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.golang
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+command: kapple-music
+strip: false
+appstream-compose: false
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.mpris.MediaPlayer2.*
+  - --own-name=org.mpris.MediaPlayer2.kapple_music
+  - --filesystem=xdg-download
+  - --filesystem=xdg-music
+  - --filesystem=xdg-pictures
+  - --persist=.config/kapple-music
+  - --persist=.cache/kapple-music
+  - --env=ELECTRON_TRASH=gio
+build-options:
+  append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/golang/bin
+  env:
+    PATH: /app/bin:/usr/bin:/usr/lib/sdk/node22/bin:/usr/lib/sdk/golang/bin
+    npm_config_nodedir: /usr/lib/sdk/node22
+modules:
+  - name: kapple-music
+    buildsystem: simple
+    build-commands:
+      - test -f electron/dist/linux-unpacked/kapple-music
+      - test -x electron/dist/linux-unpacked/resources/engine
+      - test -f electron/dist/linux-unpacked/resources/libdrm_client.so
+      - test -f electron/dist/linux-unpacked/resources/vlc/libvlc.so.5
+      - test -f electron/dist/linux-unpacked/resources/vlc/libidn.so.12
+      - test -f electron/dist/linux-unpacked/resources/ffmpeg/bin/ffmpeg
+      - cp -a electron/dist/linux-unpacked/. /app/lib/kapple-music/
+      - install -Dm755 flatpak/kapple-music.sh /app/bin/kapple-music
+      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
+      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.desktop /app/share/applications/io.github.Kapy2003.KappleMusic.desktop
+      - install -Dm644 flatpak/io.github.Kapy2003.KappleMusic.metainfo.xml /app/share/metainfo/io.github.Kapy2003.KappleMusic.metainfo.xml
+    sources:
+      - type: dir
+        path: ..

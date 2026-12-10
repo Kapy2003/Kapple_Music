@@ -21,11 +21,15 @@ export function isNewerVersion(remote, local) {
 
 /**
  * Detect how the app was packaged and launched:
+ * - 'flatpak': running in a Flatpak; updates are managed by the system
  * - 'appimage': running from a portable .AppImage file
  * - 'installed': running an installed build (resources/BUILD_INFO present, e.g. ~/.local/lib/kapple-music)
  * - 'dev': running unpacked from git/source via electron .
  */
-export function detectInstallMode({ envAppImage = process.env.APPIMAGE, execPath = process.execPath } = {}) {
+export function detectInstallMode({ envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath } = {}) {
+    if (envFlatpakId) {
+        return { mode: 'flatpak', path: execPath };
+    }
     if (envAppImage) {
         return { mode: 'appimage', path: envAppImage };
     }
@@ -43,7 +47,8 @@ let _lastUpdateCheckMs = 0;
  * Check for newer releases via GitHub Releases API.
  * Throttled to once per 24 hours unless force = true.
  */
-export async function checkAppUpdate({ currentVersion, netFetch, force = false, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
+export async function checkAppUpdate({ currentVersion, netFetch, force = false, envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
+    const install = detectInstallMode({ envFlatpakId, envAppImage, execPath });
     const now = Date.now();
     if (!force && _cachedUpdateInfo && (now - _lastUpdateCheckMs < 24 * 60 * 60 * 1000)) {
         return _cachedUpdateInfo;
@@ -61,10 +66,13 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
         const tag = data.tag_name || '';
         const newer = isNewerVersion(tag, currentVersion);
 
-        const install = detectInstallMode({ envAppImage, execPath });
         let asset = null;
         if (Array.isArray(data.assets)) {
-            if (install.mode === 'appimage') {
+            if (install.mode === 'flatpak') {
+                // Standalone Flatpak bundles have no embedded update remote.
+                // Report newer releases, but do not present a bundle as an in-app asset update.
+                asset = null;
+            } else if (install.mode === 'appimage') {
                 asset = data.assets.find(a => a.name?.endsWith('.AppImage'));
             } else if (install.mode === 'installed') {
                 asset = data.assets.find(a => a.name?.endsWith('.run')) || data.assets.find(a => a.name?.endsWith('.AppImage'));
@@ -84,6 +92,7 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
             assetUrl: asset?.browser_download_url || null,
             assetSize: asset?.size || 0,
             installMode: install.mode,
+            isFlatpak: install.mode === 'flatpak',
             isAppImage: install.mode === 'appimage',
             isInstalled: install.mode === 'installed',
             isDev: install.mode === 'dev',

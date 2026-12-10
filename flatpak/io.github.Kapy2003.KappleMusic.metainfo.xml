@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.Kapy2003.KappleMusic</id>
+  <name>Kapple Music</name>
+  <summary>Unofficial Apple Music desktop client for Linux</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.kapy2003">
+    <name>Kapy2003</name>
+  </developer>
+  <description>
+    <p>
+      Kapple Music provides lossless and high-resolution Apple Music playback,
+      music videos, downloads, themes, Mini Player, MPRIS controls, media keys,
+      and desktop integration on Linux.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.Kapy2003.KappleMusic.desktop</launchable>
+  <url type="homepage">https://github.com/Kapy2003/Kapple_Music</url>
+  <url type="bugtracker">https://github.com/Kapy2003/Kapple_Music/issues</url>
+  <url type="help">https://github.com/Kapy2003/Kapple_Music#readme</url>
+  <provides>
+    <binary>kapple-music</binary>
+  </provides>
+  <categories>
+    <category>Audio</category>
+    <category>AudioVideo</category>
+    <category>Player</category>
+  </categories>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <recommends>
+    <control>touch</control>
+  </recommends>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -16,7 +16,7 @@ SRC="${KAPPLE_VLC_PLUGINS:-${ADAM_VLC_PLUGINS:-$LIBDIR/vlc/plugins}}"
 if [ "${1:-}" = "--force" ]; then
     rm -rf "$DEST"
 fi
-if [ -f "$DEST/libvlc.so.5" ] && [ -d "$DEST/plugins" ]; then
+if [ -f "$DEST/libvlc.so.5" ] && [ -d "$DEST/plugins" ] && [ -f "$DEST/libidn.so.12" ]; then
     echo "VLC already bundled: $(du -sh "$DEST" | cut -f1)"
     exit 0
 fi
@@ -92,7 +92,7 @@ fi
 # Libraries the plugins link that other distros (and the Flatpak runtime) do not provide. The
 # FFmpeg libraries are not among them: they ship in third_party/ffmpeg (a minimal build whose
 # sonames match these plugins) and reach VLC through LD_LIBRARY_PATH.
-for lib in libvlc_pulse.so.0 libsoxr.so.0 libdvbpsi.so.10 libaribb24.so.0 liba52.so.0; do
+for lib in libvlc_pulse.so.0 libsoxr.so.0 libdvbpsi.so.10 libaribb24.so.0 liba52.so.0 libidn.so.12; do
     real=""
     for d in "$LIBDIR" "$LIBDIR/vlc"; do   # libvlc_pulse lives in the vlc subdirectory
         [ -e "$d/$lib" ] && { real="$(readlink -f "$d/$lib")"; break; }

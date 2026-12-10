@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Kapple Music
+Comment=Unofficial Apple Music desktop client
+Exec=kapple-music %u
+Icon=io.github.Kapy2003.KappleMusic
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;
+Keywords=Music;Apple;Streaming;
+MimeType=x-scheme-handler/kapple-music;x-scheme-handler/kapple;x-scheme-handler/music;x-scheme-handler/musics;x-scheme-handler/itms;x-scheme-handler/itmss;x-scheme-handler/itunes;x-scheme-handler/itals;x-scheme-handler/italss;x-scheme-handler/itvls;x-scheme-handler/itvlss;x-scheme-handler/itsradio;x-scheme-handler/itunesradio;x-scheme-handler/daap;x-scheme-handler/itpc;
+StartupNotify=true

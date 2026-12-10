@@ -5,17 +5,39 @@ import "sync"
 // vlcGate remembers which playback session currently owns the libvlc player so
 // a delayed seek from a track the user already skipped cannot move the next one.
 type vlcGate struct {
-	mu  sync.Mutex
-	cur string
+	mu         sync.Mutex
+	cur        string
+	generation uint64
 }
 
-func (g *vlcGate) set(id string) {
+func (g *vlcGate) beginLoad() uint64 {
 	g.mu.Lock()
-	g.cur = id
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	g.generation++
+	return g.generation
 }
 
-func (g *vlcGate) clear() { g.set("") }
+// loadIfCurrent attaches the source only if no newer load or stop invalidated it.
+func (g *vlcGate) loadIfCurrent(generation uint64, id string, load func() error) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.generation != generation {
+		return false, nil
+	}
+	if err := load(); err != nil {
+		return true, err
+	}
+	g.cur = id
+	return true, nil
+}
+
+func (g *vlcGate) stop(stop func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.generation++
+	g.cur = ""
+	stop()
+}
 
 // owns reports whether id may drive the player. An empty id is rejected: every
 // caller of /vlc/seek supplies the session it was started for.

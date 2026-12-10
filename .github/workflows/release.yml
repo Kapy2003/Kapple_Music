@@ -32,7 +32,7 @@ jobs:
           cache: npm
           cache-dependency-path: electron/package-lock.json
       - name: Build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev clang-15
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev libidn12 clang-15 elfutils appstream-compose imagemagick flatpak flatpak-builder
       # electron-builder rebuilds abstract-socket (optional dependency of dbus-next) against Electron
       # 43's V8 headers, which GCC 11 and 12 reject ("expected identifier before '__attribute__'");
       # V8 is written for Clang. Only C++ switches: the DRM library's C flags are GCC-specific with
@@ -77,12 +77,34 @@ jobs:
           f=$(ls electron/dist/Kapple-Music-*-x86_64.AppImage)
           scripts/repack-appimage.sh "$f" "$f.repacked"
           mv "$f.repacked" "$f"
+      - name: Build Flatpak
+        run: |
+          convert electron/icon.png -resize 512x512 flatpak/io.github.Kapy2003.KappleMusic.png
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --disable-rofiles-fuse --force-clean --repo=flatpak-repo --install-deps-from=flathub build-dir flatpak/io.github.Kapy2003.KappleMusic.yml
+          flatpak-builder --run build-dir flatpak/io.github.Kapy2003.KappleMusic.yml env \
+            LD_LIBRARY_PATH=/app/lib/kapple-music/resources/vlc:/app/lib/kapple-music/resources/ffmpeg/lib \
+            VLC_PLUGIN_PATH=/app/lib/kapple-music/resources/vlc/plugins \
+            PATH=/app/lib/kapple-music/resources/ffmpeg/bin:/usr/bin \
+            /app/lib/kapple-music/resources/engine --api 20025 >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
+          ENGINE_PID=$!
+          trap 'kill "$ENGINE_PID" 2>/dev/null || true' EXIT
+          ready=false
+          for _ in $(seq 1 30); do
+            if curl --silent --insecure --fail https://127.0.0.1:20025/api/v1/drm/status >/dev/null && curl --silent --insecure --fail https://127.0.0.1:20025/api/v1/vlc/time >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then cat "$RUNNER_TEMP/flatpak-engine.log"; exit 1; fi
+          kill "$ENGINE_PID" 2>/dev/null || true
+          wait "$ENGINE_PID" 2>/dev/null || true
+          trap - EXIT
+          flatpak build-bundle flatpak-repo dist/io.github.Kapy2003.KappleMusic.flatpak io.github.Kapy2003.KappleMusic
       - name: Publish release and upload packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          export NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           node -e '
             const fs = require("fs");
             const tag = process.env.TAG || "";
@@ -106,8 +128,8 @@ jobs:
           fi
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --title "$TAG" $NOTES_ARG
+            gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage dist/io.github.Kapy2003.KappleMusic.flatpak --title "$TAG" $NOTES_ARG
           else
             [ -s "$NOTES_FILE" ] && gh release edit "$TAG" --notes-file "$NOTES_FILE"
-            gh release upload "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --clobber
+            gh release upload "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage dist/io.github.Kapy2003.KappleMusic.flatpak --clobber
           fi

@@ -21,6 +21,7 @@ import crypto from 'crypto';
 import { hasSessionBus, mprisRetryDelay, IS_LINUX, configRoot, engineFileName, engineLibEnv, discordIpcPaths, yamlStr, migrateLegacyConfig, migrateStoreKeys } from './platform.mjs';
 import { parseLink, isLinkArg } from './deeplink.mjs';
 import { createLinkSchemeManager } from './link-schemes.mjs';
+import { isWithinAllowedRoots } from './flatpak-paths.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
@@ -1783,6 +1784,12 @@ ipcMain.handle('dialog:choose-download-dir', async () => {
         properties: ['openDirectory', 'createDirectory'],
     });
     if (!canceled && filePaths[0]) {
+        const allowedRoots = ['downloads', 'music', 'pictures'].map(name => app.getPath(name));
+        if (process.env.FLATPAK_ID && !isWithinAllowedRoots(filePaths[0], allowedRoots)) {
+            const message = 'Flatpak can only write to folders inside Downloads, Music, or Pictures. Choose a folder within one of those locations.';
+            await dialog.showMessageBox(win, { type: 'warning', title: 'Folder not available', message });
+            return { canceled: true, filePaths: [], error: message };
+        }
         // The engine confines exports to the home folder; a folder picked here is the
         // user's own choice, so record it where only this process can write.
         try {
@@ -1852,7 +1859,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
         if (!download || res.status !== 'available') return res;
     }
 
-    const p = (async () => {
+    const p = Promise.resolve().then(async () => {
         const prevStatus = _updaterState.status;
         _updaterState.error = null;
         try {
@@ -1876,6 +1883,21 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
                 _updaterState.status = 'dev-available';
                 if (targetWin && !targetWin.isDestroyed() && (force || prevStatus !== 'dev-available')) {
                     targetWin.webContents.send('updater:available', { ...info, isDev: true });
+                }
+                return _updaterState;
+            }
+
+            if (info.isFlatpak) {
+                _updaterState.status = 'available';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    targetWin.webContents.send('updater:available', { ...info, ready: false });
+                    targetWin.webContents.send('updater:status', {
+                        status: 'available',
+                        hasUpdate: true,
+                        latestVersion: info.latestVersion,
+                        assetUrl: null,
+                        manualUpgrade: true,
+                    });
                 }
                 return _updaterState;
             }
@@ -1957,7 +1979,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
             if (_updateCheckPromise === p) _updateCheckPromise = null;
         }
         return _updaterState;
-    })();
+    });
     _updateCheckPromise = p;
     return p;
 }
@@ -2290,7 +2312,7 @@ function createMprisPlayer() {
             supportedUriSchemes: [],
             supportedMimeTypes: ['audio/mpeg', 'audio/flac'],
             supportedInterfaces: ['player'],
-            desktopEntry: 'kapple-music',
+            desktopEntry: process.env.FLATPAK_ID || 'kapple-music',
         });
         // Don't set any properties here. Every setter emits PropertiesChanged
         // over D-Bus. sessionBus() connects synchronously but the D-Bus auth
@@ -3059,6 +3081,19 @@ function createTray() {
                         message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
                     });
                 } else if (st?.info?.hasUpdate) {
+                    if (st.info.isFlatpak) {
+                        const { response } = await dialog.showMessageBox(win, {
+                            type: 'question',
+                            buttons: ['Open Release', 'Not Now'],
+                            defaultId: 0,
+                            cancelId: 1,
+                            title: 'Update Available',
+                            message: `Kapple Music v${st.info.latestVersion} is available.`,
+                            detail: 'Standalone Flatpak bundles cannot update automatically. Open the release page to download the new .flatpak bundle and install it manually.',
+                        });
+                        if (response === 0) applyUpdate();
+                        return;
+                    }
                     const { response } = await dialog.showMessageBox(win, {
                         type: 'question',
                         buttons: ['Update', 'Not Now'],

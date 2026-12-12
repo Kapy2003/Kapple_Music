@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-// engine-sse.js starts a connection at import time and publishes window._adamEngine.
-globalThis.window = { _adamEngineURL: 'https://127.0.0.1:1' };
+// engine-sse.js starts a connection at import time and publishes window._kappleEngine.
+globalThis.window = { _kappleEngineURL: 'https://127.0.0.1:1' };
 globalThis.fetch = () => new Promise(() => {}); // never answers: no network side effects
 await import('../src/engine-sse.js');
-const sse = globalThis.window._adamEngine;
+const sse = globalThis.window._kappleEngine;
 
 test('waitFor removes its listener when it times out', async () => {
     await assert.rejects(sse.waitFor('never.fires', 20), /timed out/);

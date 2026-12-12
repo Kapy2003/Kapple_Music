@@ -32,7 +32,7 @@ import (
 
 // kappleDebug gates verbose DRM intercept logs so key-flow metadata is never
 // written to production logs.
-var kappleDebug = os.Getenv("KAPPLE_DEBUG") == "1" || os.Getenv("ADAM_DEBUG") == "1"
+var kappleDebug = os.Getenv("KAPPLE_DEBUG") == "1"
 
 // audioTimescale extracts the timescale from the first audio track in an init
 // segment. Falls back to 44100 (standard AAC) if not found.

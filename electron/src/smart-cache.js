@@ -8,7 +8,7 @@
  * This module never makes scheduling decisions itself.
  */
 
-const ENGINE = window._kappleEngineURL || window._adamEngineURL || 'https://127.0.0.1:20025';
+const ENGINE = window._kappleEngineURL || 'https://127.0.0.1:20025';
 const PLAY_COUNTS_KEY = 'kapple_play_counts';
 const MAX_STORED_TRACKS = 200;
 // The engine accepts at most 512 KB per context and only warms a handful of tracks; a very large queue
@@ -41,10 +41,7 @@ function parseContentUrl(url) {
 function loadPlayCounts() {
     try {
         const cur = localStorage.getItem(PLAY_COUNTS_KEY);
-        if (cur) return JSON.parse(cur);
-        const legacy = localStorage.getItem('adam_play_counts');
-        if (legacy) return JSON.parse(legacy);
-        return {};
+        return cur ? JSON.parse(cur) : {};
     } catch {
         return {};
     }
@@ -67,7 +64,7 @@ function savePlayCounts(counts) {
     try {
         localStorage.setItem(PLAY_COUNTS_KEY, JSON.stringify(counts));
     } catch (e) {
-        if (window._KAPPLE_DEBUG || window._ADAM_DEBUG) console.warn('[Kapple Music] savePlayCounts failed:', e);
+        if (window._KAPPLE_DEBUG) console.warn('[Kapple Music] savePlayCounts failed:', e);
     }
 }
 
@@ -90,8 +87,8 @@ class SmartCache {
                 if (this._jobs[slot] === jobId) { this._jobs[slot] = null; break; }
             }
         };
-        (window._kappleEngine || window._adamEngine)?.on('prefetch.done',      clearSlot);
-        (window._kappleEngine || window._adamEngine)?.on('prefetch.cancelled',  clearSlot);
+        window._kappleEngine?.on('prefetch.done',      clearSlot);
+        window._kappleEngine?.on('prefetch.cancelled',  clearSlot);
     }
 
     // ── Context emission ───────────────────────────────────────────────────────
@@ -114,7 +111,7 @@ class SmartCache {
         const payload = {
             context: { type, id: id ?? null, reason },
             currentIndex: currentIndex ?? -1,
-            lossless: (window._kappleLossless ?? window._adamLossless) ?? false,
+            lossless: window._kappleLossless ?? false,
             tracks: tracks.slice(start, start + MAX_CONTEXT_TRACKS).map((t, k) => {
                 const i = start + k;
                 const assetId = t?.playParams?.catalogId ?? t?.attributes?.playParams?.catalogId
@@ -287,4 +284,3 @@ class SmartCache {
 
 // Export as a global — engine-playback.js references window._kappleSmartCache.
 window._kappleSmartCache = new SmartCache();
-window._adamSmartCache = window._kappleSmartCache;

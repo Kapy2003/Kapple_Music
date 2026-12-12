@@ -567,6 +567,6 @@ int drm_lib_is_recovery_active(void)
 int drm_lib_debug_enabled(void)
 {
     static int cached = -1;
-    if (cached < 0) cached = (getenv("KAPPLE_DRM_DEBUG") != NULL || getenv("ADAM_DRM_DEBUG") != NULL);
+    if (cached < 0) cached = (getenv("KAPPLE_DRM_DEBUG") != NULL);
     return cached;
 }

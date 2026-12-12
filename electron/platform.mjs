@@ -5,7 +5,7 @@ const nodePath = path;
 import os from 'os';
 import net from 'net';
 import { execFile } from 'child_process';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync } from 'fs';
+import { existsSync } from 'fs';
 
 export const IS_WIN = process.platform === 'win32';
 export const IS_LINUX = process.platform === 'linux';
@@ -87,62 +87,6 @@ export function isPortFree(port, host = '127.0.0.1') {
 // A YAML double-quoted scalar. JSON string syntax is a subset of it, so backslashes in Windows
 // paths and any quotes are escaped correctly.
 export const yamlStr = (v) => JSON.stringify(String(v));
-
-// ── Migration from the app's earlier names ───────────────────────────────────
-
-const LEGACY_DIR_NAMES = ['apple-music-linux', 'aml', 'adam'];
-
-function isDir(p) { try { return statSync(p).isDirectory(); } catch { return false; } }
-
-// Move src into dst without overwriting: rename the whole directory when dst is absent,
-// otherwise entry by entry (recursing into directories present on both sides).
-function mergeDir(src, dst) {
-    if (!isDir(src)) return;
-    if (!existsSync(dst)) {
-        try { mkdirSync(path.dirname(dst), { recursive: true }); renameSync(src, dst); return; } catch { /* fall through */ }
-    }
-    try { mkdirSync(dst, { recursive: true, mode: 0o700 }); } catch { return; }
-    let names = [];
-    try { names = readdirSync(src); } catch { return; }
-    for (const n of names) {
-        const s = path.join(src, n), d = path.join(dst, n);
-        if (!existsSync(d)) { try { renameSync(s, d); } catch { /* leave it */ } }
-        else if (isDir(s) && isDir(d)) mergeDir(s, d);
-    }
-    try { rmdirSync(src); } catch { /* not empty: something could not move */ }
-}
-
-// Fold the config directories earlier versions used into `<root>/<name>`, and give the
-// `aml-*` or `adam-*` files inside it their new `kapple-*` names.
-export function migrateLegacyConfig(root, name = 'kapple-music', legacy = LEGACY_DIR_NAMES) {
-    const dir = path.join(root, name);
-    for (const old of legacy) mergeDir(path.join(root, old), dir);
-    let names = [];
-    try { names = readdirSync(dir); } catch { return dir; }
-    for (const n of names) {
-        let to = null;
-        if (/^aml-/.test(n)) to = path.join(dir, 'kapple-' + n.slice(4));
-        else if (/^adam-/.test(n)) to = path.join(dir, 'kapple-' + n.slice(5));
-        if (to && !existsSync(to)) { try { renameSync(path.join(dir, n), to); } catch { /* ignore */ } }
-    }
-    return dir;
-}
-
-// Keys the encrypted store used before the rename: aml_x / adam_x -> kapple_x.
-export function migrateStoreKeys(store) {
-    let changed = false;
-    for (const k of Object.keys(store)) {
-        let n = null;
-        if (k.startsWith('aml_')) n = 'kapple_' + k.slice(4);
-        else if (k.startsWith('adam_')) n = 'kapple_' + k.slice(5);
-        if (n) {
-            if (!(n in store)) store[n] = store[k];
-            delete store[k];
-            changed = true;
-        }
-    }
-    return changed;
-}
 
 // Is there a D-Bus session bus to talk to? Having DBUS_SESSION_BUS_ADDRESS or XDG_RUNTIME_DIR set is not
 // enough (sandboxes and minimal sessions set them with no bus behind them), and connecting anyway made

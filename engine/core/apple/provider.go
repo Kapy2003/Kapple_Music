@@ -56,7 +56,7 @@ const (
 	FlavorCTR64  AssetFlavor = "32:ctrp64"  // 64 kbps AAC-LC
 
 	// CBCS/FairPlay flavors — EXT-X-KEY URI="skd://itunes.apple.com/…"
-	// Decryption is handled in-process via DRMManager.DialCBCS (AdamplayBackend).
+	// Decryption is handled in-process via DRMManager.DialCBCS (KappleplayBackend).
 	FlavorCBCS256 AssetFlavor = "30:cbcp256" // 256 kbps AAC-LC
 	FlavorCBCS64  AssetFlavor = "34:cbcp64"  // 64 kbps AAC-LC
 )
@@ -335,9 +335,9 @@ func (p *appleMusicProvider) openMV(ctx context.Context, req media.OpenRequest) 
 	// wrapper (port 40020). The downloadKey is sent as an HTTP cookie to the
 	// CDN (Android pattern) — the CDN authorises server-side decryption.
 	// Non-fatal: HLS CBCS path is always the primary; this is an optimisation.
-	// Opt-in (ADAM_MV_PROGRESSIVE=1): the request costs seconds on every open, and nothing
+	// Opt-in (KAPPLE_MV_PROGRESSIVE=1): the request costs seconds on every open, and nothing
 	// consumes the result unless the native <video> backend is in use.
-	if p.acct != nil && os.Getenv("ADAM_MV_PROGRESSIVE") == "1" {
+	if p.acct != nil && os.Getenv("KAPPLE_MV_PROGRESSIVE") == "1" {
 		if adamID, parseErr := strconv.ParseUint(req.AssetID, 10, 64); parseErr == nil {
 			progCtx, progCancel := context.WithTimeout(ctx, 5*time.Second)
 			pURL, pKey, pErr := p.acct.GetProgressiveMVURL(progCtx, adamID)

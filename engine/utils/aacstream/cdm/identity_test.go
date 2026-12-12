@@ -15,7 +15,7 @@ import (
 
 func TestInitConstantsPrefersConfiguredIdentity(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("ADAM_ADAMPLAY_DIR", dir)
+	t.Setenv("KAPPLE_KAPPLEPLAY_DIR", dir)
 	InitConstants()
 	if len(DefaultPrivateKey) < 100 {
 		t.Fatal("expected built-in fallback when dir is empty")
@@ -115,8 +115,8 @@ func TestGenerateIdentityTwoCallsProduceDifferentKeys(t *testing.T) {
 // files exist, InitConstants generates and saves them.
 func TestInitConstantsGeneratesAndPersistsOnFirstRun(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("ADAM_ADAMPLAY_DIR", dir)
-	t.Setenv("ADAM_GENERATE_IDENTITY", "1") // generation is opt-in: Apple rejects self-made identities
+	t.Setenv("KAPPLE_KAPPLEPLAY_DIR", dir)
+	t.Setenv("KAPPLE_GENERATE_IDENTITY", "1") // generation is opt-in: Apple rejects self-made identities
 
 	InitConstants()
 
@@ -152,7 +152,7 @@ func TestInitConstantsGeneratesAndPersistsOnFirstRun(t *testing.T) {
 // InitConstants call loads what was written by the first.
 func TestInitConstantsLoadsPersistedIdentityOnSecondRun(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("ADAM_ADAMPLAY_DIR", dir)
+	t.Setenv("KAPPLE_KAPPLEPLAY_DIR", dir)
 
 	InitConstants()
 	firstKey := DefaultPrivateKey
@@ -196,32 +196,16 @@ func TestWriteFileAtomic(t *testing.T) {
 	}
 }
 
-func TestInitConstantsMigratesLegacyIdentityAndDoesNotGenerate(t *testing.T) {
-	root := t.TempDir()
-	cfg := filepath.Join(root, "adam")
+func TestInitConstantsDoesNotGenerateByDefault(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "kapple-music")
 	oldCfg := configDir
 	configDir = func() string { return cfg }
 	defer func() { configDir = oldCfg }()
-	t.Setenv("ADAM_ADAMPLAY_DIR", "")
-	t.Setenv("ADAM_GENERATE_IDENTITY", "")
-	legacy := filepath.Join(root, "musickit-sdk-linux", "widevine")
-	os.MkdirAll(legacy, 0o700)
-	os.WriteFile(filepath.Join(legacy, "device_private_key"), []byte(testKeyPEM(t)), 0o600)
-	os.WriteFile(filepath.Join(legacy, "device_client_id_blob"), []byte{9, 9, 9}, 0o600)
+	t.Setenv("KAPPLE_KAPPLEPLAY_DIR", "")
+	t.Setenv("KAPPLE_GENERATE_IDENTITY", "")
 
 	InitConstants()
-	if DefaultPrivateKey != testKeyPEM(t) || len(DefaultClientID) != 3 {
-		t.Fatalf("legacy identity not used: key=%q", DefaultPrivateKey)
-	}
-	if k, c, ok := readIdentity(IdentityDir()); !ok || k != testKeyPEM(t) || len(c) != 3 {
-		t.Fatal("legacy identity was not copied into the identity dir")
-	}
-
-	// With nothing anywhere, the built-in default is used and nothing is written.
-	empty := filepath.Join(t.TempDir(), "adam")
-	configDir = func() string { return empty }
-	InitConstants()
-	if DefaultPrivateKey == testKeyPEM(t) || len(DefaultPrivateKey) < 100 {
+	if len(DefaultPrivateKey) < 100 {
 		t.Fatal("expected the built-in default")
 	}
 	if _, _, ok := readIdentity(IdentityDir()); ok {
@@ -231,8 +215,8 @@ func TestInitConstantsMigratesLegacyIdentityAndDoesNotGenerate(t *testing.T) {
 
 func TestInitConstantsConcurrentCallersAgree(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("ADAM_ADAMPLAY_DIR", dir)
-	t.Setenv("ADAM_GENERATE_IDENTITY", "1")
+	t.Setenv("KAPPLE_KAPPLEPLAY_DIR", dir)
+	t.Setenv("KAPPLE_GENERATE_IDENTITY", "1")
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -260,31 +244,22 @@ func testKeyPEM(t *testing.T) string {
 	return cachedTestKey
 }
 
-func TestCorruptIdentityFallsThroughToTheNextSource(t *testing.T) {
-	root := t.TempDir()
-	cfg := filepath.Join(root, "adam")
+func TestCorruptIdentityFallsBackToDefault(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "kapple-music")
 	oldCfg := configDir
 	configDir = func() string { return cfg }
 	defer func() { configDir = oldCfg }()
-	t.Setenv("ADAM_ADAMPLAY_DIR", "")
-	t.Setenv("ADAM_GENERATE_IDENTITY", "")
+	t.Setenv("KAPPLE_KAPPLEPLAY_DIR", "")
+	t.Setenv("KAPPLE_GENERATE_IDENTITY", "")
 
-	// A truncated key in the live dir, a good one in a legacy dir.
-	live := filepath.Join(cfg, "adamplay")
+	live := filepath.Join(cfg, "kappleplay")
 	os.MkdirAll(live, 0o700)
 	os.WriteFile(filepath.Join(live, "device_private_key"), []byte("-----BEGIN RSA PRIVATE KEY-----\nMIIE"), 0o600)
 	os.WriteFile(filepath.Join(live, "device_client_id_blob"), []byte{1, 2, 3}, 0o600)
-	legacy := filepath.Join(root, "musickit-sdk-linux", "widevine")
-	os.MkdirAll(legacy, 0o700)
-	os.WriteFile(filepath.Join(legacy, "device_private_key"), []byte(testKeyPEM(t)), 0o600)
-	os.WriteFile(filepath.Join(legacy, "device_client_id_blob"), []byte{4, 5}, 0o600)
 
 	InitConstants()
-	if DefaultPrivateKey != testKeyPEM(t) || len(DefaultClientID) != 2 {
-		t.Fatal("a corrupt identity must be skipped in favour of the legacy one")
-	}
-	if k, _, ok := readIdentity(live); !ok || k != testKeyPEM(t) {
-		t.Fatal("the good identity must replace the corrupt one on disk")
+	if len(DefaultPrivateKey) < 100 || !validKey(DefaultPrivateKey) {
+		t.Fatal("a corrupt identity must fall back to the built-in default")
 	}
 }
 

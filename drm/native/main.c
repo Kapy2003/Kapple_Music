@@ -228,7 +228,7 @@ char *strcat_b(char *dest, char* src) {
 /* The statically-linked SQLite inside libmediaplatform uses the bionic (unix)
  * VFS, whose unixFullPathname() treats any path not starting with '/' as
  * relative and prepends getcwd(). A Windows path like "C:\Users\..." is thus
- * mangled into "C:\adam-build/C:\Users\...", and the DB open fails ("Database
+ * mangled into "C:\kapple-build/C:\Users\...", and the DB open fails ("Database
  * connection lost or invalid."). Hand libmediaplatform a POSIX-absolute path
  * ("/C:/Users/...") so the VFS takes its absolute branch — no getcwd, no lstat
  * symlink loop. The hook table (windows_hook_table.c) strips the leading '/'

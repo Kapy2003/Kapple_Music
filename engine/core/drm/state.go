@@ -55,7 +55,7 @@ func (s ManagerState) MarshalJSON() ([]byte, error) { return json.Marshal(s.Stri
 // ─── ProcessState — backend process health ───────────────────────────────────
 
 // ProcessState describes the health of the DRM backend runtime
-// (AdamplayBackend CGO library). It is independent of whether the
+// (KappleplayBackend CGO library). It is independent of whether the
 // DRMManager itself is configured.
 type ProcessState int
 

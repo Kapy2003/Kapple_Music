@@ -13,7 +13,7 @@
 #include <stdint.h>
 #include "hybris_types.h"
 
-extern int drm_lib_debug_enabled(void); /* drm_lib.c: ADAM_DRM_DEBUG */
+extern int drm_lib_debug_enabled(void); /* drm_lib.c: KAPPLE_DRM_DEBUG */
 
 /* hybris public API (from libhybris-core.so) */
 extern void *android_dlopen(const char *filename, int flag);
@@ -330,7 +330,7 @@ int hybris_init_libs(const char *lib64) {
 /* curl: provided by system libcurl, no stub needed */
 
 /* Android log → stderr: warnings and errors always (ANDROID_LOG_WARN = 5),
- * verbose/debug/info only with ADAM_DRM_DEBUG. */
+ * verbose/debug/info only with KAPPLE_DRM_DEBUG. */
 static int android_log_wanted(int prio) { return prio >= 5 || drm_lib_debug_enabled(); }
 
 int __android_log_print(int prio, const char *tag, const char *fmt, ...) {

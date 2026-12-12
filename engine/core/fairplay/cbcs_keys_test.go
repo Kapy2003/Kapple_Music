@@ -73,18 +73,19 @@ func TestSendFragKeyStartsWithFragmentZeroKey(t *testing.T) {
 	}
 }
 
-// Like upstream, only the keys on segments 0 and 1 are used; later tags are ignored.
+// All key URIs declared in the playlist (including key rotations at seg >= 2) are preserved without mutating input.
 func TestUpstreamKeyURIs(t *testing.T) {
 	in := []string{cbcsPrefetchKey, "skd://real", "", "skd://later"}
 	got := upstreamKeyURIs(in)
-	want := []string{cbcsPrefetchKey, "skd://real", "", ""}
+	want := []string{cbcsPrefetchKey, "skd://real", "", "skd://later"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("key %d = %q, want %q", i, got[i], want[i])
 		}
 	}
-	if in[3] != "skd://later" {
-		t.Fatal("upstreamKeyURIs must not mutate the playlist's slice")
+	got[1] = "mutated"
+	if in[1] != "skd://real" {
+		t.Fatal("upstreamKeyURIs must not share backing array with playlist slice")
 	}
 	if len(upstreamKeyURIs([]string{"skd://only"})) != 1 || len(upstreamKeyURIs(nil)) != 0 {
 		t.Fatal("short inputs must keep their length")
@@ -99,5 +100,32 @@ func TestCBCSSourceFromPastEnd(t *testing.T) {
 	skip, actual := src.SourceFrom(999)
 	if s := skip.(*cbcsSkipSource); s.startFrag != 2 || actual != 20 {
 		t.Fatalf("startFrag=%d actual=%.1f, want last segment (2) at 20.0", s.startFrag, actual)
+	}
+}
+
+func TestSendSeekFragKeyHandlesRotationAndSkipsDuplicate(t *testing.T) {
+	var buf bytes.Buffer
+	rw := bufio.NewReadWriter(bufio.NewReader(&bytes.Buffer{}), bufio.NewWriter(&buf))
+	src := &cbcsSkipSource{
+		adamID:    "6839623927",
+		keyURIs:   []string{cbcsPrefetchKey, "skd://k1", "skd://k1", "skd://k2"},
+		startFrag: 1,
+		startKey:  "skd://k1",
+	}
+	// Fragment 2 repeats k1: must not emit SwitchKeys.
+	if err := src.sendSeekFragKey(2, rw); err != nil {
+		t.Fatalf("seg 2: %v", err)
+	}
+	rw.Flush()
+	if buf.Len() != 0 {
+		t.Fatalf("expected no key switch for repeated key on seg 2, got %x", buf.Bytes())
+	}
+	// Fragment 3 rotates to k2: must switch keys and send k2.
+	if err := src.sendSeekFragKey(3, rw); err != nil {
+		t.Fatalf("seg 3: %v", err)
+	}
+	rw.Flush()
+	if !bytes.Contains(buf.Bytes(), []byte("skd://k2")) {
+		t.Fatalf("expected key switch to skd://k2 on seg 3, got %q", buf.Bytes())
 	}
 }

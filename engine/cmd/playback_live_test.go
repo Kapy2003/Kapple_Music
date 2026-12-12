@@ -1,4 +1,4 @@
-//go:build (kappleplay_backend || adamplay_backend) && drmlive
+//go:build kappleplay_backend && drmlive
 
 package main
 
@@ -28,7 +28,7 @@ import (
 // decrypt stages, then decode the result with FFmpeg. The tokens come from the engine's own state
 // (the web developer token and the DRM session's media-user token) and are never printed.
 //
-// Opt-in: go test -tags "adamplay_backend drmlive" -run TestPlaybackLive ./cmd
+// Opt-in: go test -tags "kappleplay_backend drmlive" -run TestPlaybackLive ./cmd
 //
 //	PLAY_ADAM      catalog id (song or music video)
 //	PLAY_KIND      alac | aac | atmos | mv | mvaudio   (default alac; mv = the video stream,
@@ -38,7 +38,7 @@ import (
 //	PLAY_SF        storefront (default "in")
 //	PLAY_MAXMB     stop after this many MiB of the stream (default: the whole stream)
 //
-// Set ADAM_VSEG_DRM to a directory whose rootfs/system/lib64 should be used instead of the
+// Set KAPPLE_VSEG_DRM to a directory whose rootfs/system/lib64 should be used instead of the
 // default, to compare Android runtimes: the decrypted bytes must be identical.
 func TestPlaybackLive(t *testing.T) {
 	adam, drmDir := os.Getenv("PLAY_ADAM"), os.Getenv("PLAY_DRM_DIR")

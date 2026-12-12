@@ -82,7 +82,7 @@ if (IS_APPLE_MUSIC) {
     const bridge = {
     isDev: !!process.defaultApp, // true when running via `electron .`, false in packaged app
     platform: process.platform,
-    debug: process.argv.includes('--kapple-debug=1') || process.argv.includes('--adam-debug=1'), // app was started from a terminal (see DEBUG_OUTPUT in main.mjs)
+    debug: process.argv.includes('--kapple-debug=1'), // app was started from a terminal (see DEBUG_OUTPUT in main.mjs)
     // ── Prefs / view (settings panel) ────────────────────────────────────────
     getPrefs:       ()          => ipcRenderer.invoke('prefs:get'),
     setPref:        (k, v)      => ipcRenderer.send('pref:set', k, v),

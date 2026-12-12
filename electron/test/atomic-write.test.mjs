@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeFileAtomicSync, writeFileAtomic } from '../atomic-write.mjs';
 
-const tmp = () => mkdtempSync(path.join(tmpdir(), 'adam-aw-'));
+const tmp = () => mkdtempSync(path.join(tmpdir(), 'kapple-aw-'));
 
 test('sync write replaces content, applies mode, leaves no temp files', () => {
     const d = tmp(); const f = path.join(d, 'store');

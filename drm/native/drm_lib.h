@@ -100,7 +100,7 @@ int drm_lib_decrypt_itun(unsigned long adam_id, uint8_t *sample,
 int drm_lib_is_recovery_active(void);
 
 /* Verbose wrapper tracing (init checkpoints, per-key and per-asset details),
- * printed only when the ADAM_DRM_DEBUG environment variable is set. */
+ * printed only when the KAPPLE_DRM_DEBUG environment variable is set. */
 int drm_lib_debug_enabled(void);
 #define DRM_DEBUG(...) \
     do { if (drm_lib_debug_enabled()) fprintf(stderr, __VA_ARGS__); } while (0)

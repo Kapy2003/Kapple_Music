@@ -18,7 +18,7 @@ import os from 'os';
 import { isatty } from 'tty';
 import net from 'net';
 import crypto from 'crypto';
-import { hasSessionBus, mprisRetryDelay, IS_LINUX, configRoot, engineFileName, engineLibEnv, discordIpcPaths, yamlStr, migrateLegacyConfig, migrateStoreKeys } from './platform.mjs';
+import { hasSessionBus, mprisRetryDelay, IS_LINUX, configRoot, engineFileName, engineLibEnv, discordIpcPaths, yamlStr } from './platform.mjs';
 import { parseLink, isLinkArg } from './deeplink.mjs';
 import { createLinkSchemeManager } from './link-schemes.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
@@ -38,7 +38,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ── Persistence ──────────────────────────────────────────────────────────────
 // %APPDATA% on Windows; ~/.config elsewhere. See platform.mjs.
-const CONFIG_DIR = migrateLegacyConfig(configRoot(), 'kapple-music');
+const CONFIG_DIR = path.join(configRoot(), 'kapple-music');
 const PREF_FILE = path.join(CONFIG_DIR, 'electron-prefs.json');
 
 // Chromium's profile lives in its own subfolder so it doesn't mix with our prefs/drm data. This must
@@ -74,7 +74,6 @@ async function _storeLoad() {
         _storeCache = enc
             ? JSON.parse(safeStorage.decryptString(raw))
             : JSON.parse(raw.toString('utf8'));
-        if (migrateStoreKeys(_storeCache)) { _storeDirty = true; _storeFlush(); }
     } catch { _storeCache = {}; }
     return _storeCache;
 }
@@ -246,7 +245,7 @@ app.on('second-instance', (_e, argv) => {
 //  3. dist/resources/engine  (dev: electron . from electron/ dir)
 const _resPkgBin = path.join(process.resourcesPath, engineFileName());
 const _resDevBin = path.join(__dirname, 'dist', 'resources', engineFileName());
-const ENGINE_BIN = process.env.KAPPLE_ENGINE_BIN || process.env.ADAM_ENGINE_BIN ||
+const ENGINE_BIN = process.env.KAPPLE_ENGINE_BIN ||
     (app.isPackaged ? _resPkgBin : _resDevBin);
 
 // Bundled VLC libs shipped alongside the engine binary so a system VLC
@@ -392,7 +391,7 @@ const engineLifecycle = createEngineLifecycle({
             windowsHide: true,
             // Force Go's pure-Go DNS resolver to avoid CGO getaddrinfo SIGSEGV
             // when the engine makes HTTP requests to Apple's API servers.
-            env: { ...baseEnv, GODEBUG: 'netdns=go', KAPPLE_EXPORT_PICKED: EXPORT_PICKED_FILE, ADAM_EXPORT_PICKED: EXPORT_PICKED_FILE, ...libEnv },
+            env: { ...baseEnv, GODEBUG: 'netdns=go', KAPPLE_EXPORT_PICKED: EXPORT_PICKED_FILE, ...libEnv },
         });
     },
     killDelay: 3000, // allow normal VLC teardown before forced termination
@@ -2788,7 +2787,7 @@ function createTray() {
                 // not with a "resume from X" chip confusingly appearing on boot.
                 try {
                     const store = await _storeLoad();
-                    delete store['kapple_resume_state']; delete store['adam_resume_state'];
+                    delete store['kapple_resume_state'];
                     _storeDirty = true;
                     _storeFlushSync();
                 } catch (_) { }

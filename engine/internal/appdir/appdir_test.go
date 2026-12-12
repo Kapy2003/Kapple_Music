@@ -46,63 +46,6 @@ func TestFreshInstallJustReturnsTheNewDirectory(t *testing.T) {
 	}
 }
 
-func TestLegacyConfigDirectoriesAreMergedIntoTheNewOne(t *testing.T) {
-	config, _ := setRoots(t)
-	write(t, filepath.Join(config, "apple-music-linux", "electron-prefs.json"), "prefs")
-	write(t, filepath.Join(config, "apple-music-linux", "adamplay", "device_private_key"), "key")
-	write(t, filepath.Join(config, "aml", "mv-dec.key"), "mvkey")
-	write(t, filepath.Join(config, "aml", "eq.json"), "eq")
-
-	dir := Config()
-	for rel, want := range map[string]string{
-		"electron-prefs.json":         "prefs",
-		"adamplay/device_private_key": "key",
-		"mv-dec.key":                  "mvkey",
-		"eq.json":                     "eq",
-	} {
-		if got := read(t, filepath.Join(dir, filepath.FromSlash(rel))); got != want {
-			t.Errorf("%s = %q, want %q", rel, got, want)
-		}
-	}
-	for _, old := range []string{"apple-music-linux", "aml"} {
-		if _, err := os.Stat(filepath.Join(config, old)); !os.IsNotExist(err) {
-			t.Errorf("legacy directory %s should be gone after a full merge", old)
-		}
-	}
-}
-
-func TestMergeNeverOverwritesAndKeepsWhatItCannotMove(t *testing.T) {
-	config, _ := setRoots(t)
-	write(t, filepath.Join(config, Name, "eq.json"), "new")
-	write(t, filepath.Join(config, "aml", "eq.json"), "old")
-	write(t, filepath.Join(config, "aml", "hrtf.wav"), "wav")
-
-	dir := Config()
-	if got := read(t, filepath.Join(dir, "eq.json")); got != "new" {
-		t.Errorf("existing file overwritten: %q", got)
-	}
-	if got := read(t, filepath.Join(dir, "hrtf.wav")); got != "wav" {
-		t.Errorf("missing file not moved: %q", got)
-	}
-	if got := read(t, filepath.Join(config, "aml", "eq.json")); got != "old" {
-		t.Errorf("conflicting legacy file must be left in place, got %q", got)
-	}
-}
-
-func TestMergeRecursesIntoDirectoriesPresentOnBothSides(t *testing.T) {
-	_, cache := setRoots(t)
-	write(t, filepath.Join(cache, "aml", "engine", "mv-dec", "1.enc"), "a")
-	write(t, filepath.Join(cache, "apple-music-linux", "engine", "mv-prefs.json"), "p")
-	write(t, filepath.Join(cache, "apple-music-linux", "playback", "x.m4a"), "m")
-
-	dir := Cache()
-	for _, rel := range []string{"engine/mv-dec/1.enc", "engine/mv-prefs.json", "playback/x.m4a"} {
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
-			t.Errorf("%s missing after merge: %v", rel, err)
-		}
-	}
-}
-
 func TestResultIsCachedAndStable(t *testing.T) {
 	setRoots(t)
 	if a, b := Config(), Config(); a != b {

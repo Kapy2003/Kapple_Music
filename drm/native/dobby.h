@@ -1,7 +1,7 @@
 /* Minimal stand-in for Dobby: the R1 key-server hook is not used in the
  * in-process build, so all hook installs report failure. */
-#ifndef AML_DOBBY_STUB_H
-#define AML_DOBBY_STUB_H
+#ifndef KAPPLE_DOBBY_STUB_H
+#define KAPPLE_DOBBY_STUB_H
 #include <stdint.h>
 
 typedef struct {

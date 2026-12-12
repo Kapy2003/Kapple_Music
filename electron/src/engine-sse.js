@@ -199,4 +199,3 @@ class EngineSSE {
 }
 
 window._kappleEngine = new EngineSSE(ENGINE);
-window._adamEngine = window._kappleEngine;

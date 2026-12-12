@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Without a DRM manager (a build without adamplay_backend) the session can never become ready, which the rest
+// Without a DRM manager (a build without kappleplay_backend) the session can never become ready, which the rest
 // of the status cannot tell apart from "not ready yet"; the page uses the flag to stop offering lossless.
 func TestDRMAvailabilityIsReportedForABuildWithoutDRM(t *testing.T) {
 	s := &APIServer{lifecycle: &engineLifecycle{}}

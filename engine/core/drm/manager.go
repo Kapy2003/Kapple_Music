@@ -47,7 +47,7 @@ type RestartPolicy struct {
 // The apiserver implements this by calling eventBus.emit("drm", snapshot).
 type EventSink func(snapshot DRMSnapshot)
 
-// ── AdamplayBackend capability status ──────────────────────────────────────────
+// ── KappleplayBackend capability status ──────────────────────────────────────────
 //
 //	Capability        Status
 //	──────────────── ───────

@@ -17,7 +17,7 @@ set -euo pipefail
 
 OUT="${1:?usage: build-vlc-ffmpeg.sh OUT_DIR}"
 mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"   # absolute: the build below runs in a temporary directory
-PLUGINS="${KAPPLE_VLC_PLUGINS:-${ADAM_VLC_PLUGINS:-/usr/lib/x86_64-linux-gnu/vlc/plugins}}"
+PLUGINS="${KAPPLE_VLC_PLUGINS:-/usr/lib/x86_64-linux-gnu/vlc/plugins}"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 for t in gcc make nasm patchelf; do command -v "$t" >/dev/null || { echo "error: '$t' is required" >&2; exit 1; }; done
 

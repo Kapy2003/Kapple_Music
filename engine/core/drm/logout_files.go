@@ -297,7 +297,7 @@ func writeDurable(path string, data []byte) error {
 }
 
 // syncDirectory makes renames and removals in dir durable. Windows cannot fsync a
-// directory from Go, so there directory-entry durability is not guaranteed (Adam
+// directory from Go, so there directory-entry durability is not guaranteed (Kapple Music
 // has no DRM sign-in on Windows).
 func syncDirectory(dir string) error {
 	if runtime.GOOS == "windows" {

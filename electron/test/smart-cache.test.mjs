@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const calls = [];
 let putResolvers = [];
-globalThis.window = { _adamEngineURL: 'https://engine.test', addEventListener() {} };
+globalThis.window = { _kappleEngineURL: 'https://engine.test', addEventListener() {} };
 globalThis.document = { cookie: '' };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.history = { pushState() {}, replaceState() {} };
@@ -15,7 +15,7 @@ globalThis.fetch = (url, opts = {}) => {
     return Promise.resolve({ ok: true, json: async () => ({ data: [{ relationships: { tracks: { data: [{ id: '1' }] } } }] }) });
 };
 await import('../src/smart-cache.js');
-const sc = globalThis.window._adamSmartCache;
+const sc = globalThis.window._kappleSmartCache;
 const reset = () => { calls.length = 0; putResolvers = []; sc._jobs = {}; sc._seq = {}; };
 const tick = () => new Promise(r => setImmediate(r));
 

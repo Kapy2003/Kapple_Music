@@ -10,13 +10,13 @@
 
 // ── Show-when-ready signal ────────────────────────────────────────────────────
 (function detectUIReady() {
-    const readyFn = typeof window.kappleReady === 'function' ? window.kappleReady : window.adamReady;
+    const readyFn = window.kappleReady;
     if (typeof readyFn !== 'function') return;
-    if (window._kappleReadyFired || window._adamReadyFired) return;
+    if (window._kappleReadyFired) return;
 
     const fire = () => {
-        if (window._adamReadyFired) return;
-        window._adamReadyFired = true;
+        if (window._kappleReadyFired) return;
+        window._kappleReadyFired = true;
         readyFn();
     };
 
@@ -39,13 +39,13 @@
 const sheet = new CSSStyleSheet();
 sheet.replaceSync(`
   :root {
-    --adam-glass-blur:    20px;
-    --adam-glass-opacity: 0.07;
+    --kapple-glass-blur:    20px;
+    --kapple-glass-opacity: 0.07;
     /* Art tint — updated by MutationObserver when album art changes */
-    --adam-art-r: 255;
-    --adam-art-g: 255;
-    --adam-art-b: 255;
-    --adam-art-tint: rgba(var(--adam-art-r), var(--adam-art-g), var(--adam-art-b), 0.4);
+    --kapple-art-r: 255;
+    --kapple-art-g: 255;
+    --kapple-art-b: 255;
+    --kapple-art-tint: rgba(var(--kapple-art-r), var(--kapple-art-g), var(--kapple-art-b), 0.4);
   }
 
   html, body { background: transparent !important; }
@@ -54,17 +54,17 @@ sheet.replaceSync(`
      Confirmed stable selector. Svelte hash classes change on every deploy;
      nav.navigation (tag + base class) is stable across versions. */
   nav.navigation {
-    background: var(--kapple-nav-bg, var(--adam-nav-bg, color-mix(
+    background: var(--kapple-nav-bg, color-mix(
       in srgb,
-      rgba(255, 255, 255, var(--kapple-glass-opacity, var(--adam-glass-opacity))) 80%,
-      var(--adam-art-tint) 20%
-    ))) !important;
-    backdrop-filter: blur(var(--kapple-glass-blur, var(--adam-glass-blur))) saturate(2.2) brightness(1.08) !important;
-    -webkit-backdrop-filter: blur(var(--kapple-glass-blur, var(--adam-glass-blur))) saturate(2.2) brightness(1.08) !important;
-    border-right: 1px solid var(--kapple-nav-border, var(--adam-nav-border, rgba(255,255,255,0.12))) !important;
+      rgba(255, 255, 255, var(--kapple-glass-opacity)) 80%,
+      var(--kapple-art-tint) 20%
+    )) !important;
+    backdrop-filter: blur(var(--kapple-glass-blur)) saturate(2.2) brightness(1.08) !important;
+    -webkit-backdrop-filter: blur(var(--kapple-glass-blur)) saturate(2.2) brightness(1.08) !important;
+    border-right: 1px solid var(--kapple-nav-border, rgba(255,255,255,0.12)) !important;
     box-shadow: 1px 0 32px rgba(0,0,0,0.18) !important;
     transition: background 1.4s ease !important;
-    color: var(--kapple-nav-text, var(--adam-nav-text, inherit)) !important;
+    color: var(--kapple-nav-text, inherit) !important;
     contain: layout paint style !important;
     transform: translateZ(0) !important;
   }
@@ -79,7 +79,7 @@ sheet.replaceSync(`
   }
   nav.navigation [class*="active"],
   nav.navigation [class*="selected"] {
-    background: var(--kapple-accent-active, var(--adam-accent-active, rgba(255,255,255,0.12))) !important;
+    background: var(--kapple-accent-active, rgba(255,255,255,0.12)) !important;
     border-radius: 8px !important;
   }
 
@@ -121,7 +121,7 @@ sheet.replaceSync(`
   /* Stats injected into headings element by JS (initTracklistStatsInHeader).
      No grid-template-areas override — Apple's native two-column desktop layout
      is preserved; stats flows as a block after the subtitle inside headings. */
-  #kapple-tracklist-stats, #adam-tracklist-stats {
+  #kapple-tracklist-stats {
     display: block;
     font-size: 13px;
     color: rgba(255,255,255,0.52);
@@ -358,7 +358,7 @@ sheet.replaceSync(`
      Apple highlights the active row in Apple Music pink. Use the theme's "active"
      tint instead so search, the nav selection and the MV quality menu all
      highlight with the same colour. The fallback applies because applyTheme in
-     main.mjs REMOVES --adam-accent-active when no palette is set (an empty custom
+     main.mjs REMOVES --kapple-accent-active when no palette is set (an empty custom
      property would otherwise defeat the var() fallback). */
   [class*="search-suggestions"] li:hover,
   [class*="search-suggestions"] a:hover,
@@ -368,7 +368,7 @@ sheet.replaceSync(`
   [class*="search-suggestions"] [class*="list-item"]:hover,
   [class*="search-suggestions"] [class*="selected"],
   [class*="search-suggestions"] [class*="highlighted"] {
-    background: var(--kapple-accent-active, var(--adam-accent-active, rgba(255,255,255,0.14))) !important;
+    background: var(--kapple-accent-active, rgba(255,255,255,0.14)) !important;
     border-radius: 8px !important;
   }
   /* Keep ONE highlight — the big row hover above. Each row nests title/subtitle
@@ -406,7 +406,7 @@ sheet.replaceSync(`
   }
 
   /* ── iOS/iPadOS-style back + forward navigation buttons (sidebar header row) ── */
-  #kapple-nav-buttons, #adam-nav-buttons {
+  #kapple-nav-buttons {
     position: absolute;
     /* top / height set by JS after measuring the header row */
     right: 8%;
@@ -418,7 +418,7 @@ sheet.replaceSync(`
     min-height: 44px;
   }
   nav.navigation { position: relative !important; overflow: visible !important; }
-  .kapple-nav-btn, .adam-nav-btn {
+  .kapple-nav-btn {
     /* explicit box model — hit area == visual circle */
     box-sizing: border-box !important;
     width: 30px !important;
@@ -441,23 +441,23 @@ sheet.replaceSync(`
     position: relative !important;
   }
   /* extend hit area to fill the full visual circle via pseudo-element */
-  .kapple-nav-btn::before, .adam-nav-btn::before {
+  .kapple-nav-btn::before {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: 50%;
   }
-  .kapple-nav-btn:hover:not(:disabled), .adam-nav-btn:hover:not(:disabled) {
+  .kapple-nav-btn:hover:not(:disabled) {
     background: rgba(255,255,255,0.22) !important;
   }
-  .kapple-nav-btn:active:not(:disabled), .adam-nav-btn:active:not(:disabled) {
+  .kapple-nav-btn:active:not(:disabled) {
     transform: scale(0.88);
   }
-  .kapple-nav-btn:disabled, .adam-nav-btn:disabled {
+  .kapple-nav-btn:disabled {
     opacity: 0.25;
     cursor: default;
   }
-  .kapple-nav-btn svg, .adam-nav-btn svg {
+  .kapple-nav-btn svg {
     width: 14px;
     height: 14px;
     fill: none;
@@ -532,9 +532,9 @@ async function sampleArtwork(img) {
         }
         if (n === 0) return;
         const root = document.documentElement;
-        root.style.setProperty('--adam-art-r', Math.round(r / n));
-        root.style.setProperty('--adam-art-g', Math.round(g / n));
-        root.style.setProperty('--adam-art-b', Math.round(b / n));
+        root.style.setProperty('--kapple-art-r', Math.round(r / n));
+        root.style.setProperty('--kapple-art-g', Math.round(g / n));
+        root.style.setProperty('--kapple-art-b', Math.round(b / n));
     } catch (_) {}
 }
 
@@ -594,7 +594,7 @@ function _findInNavStack(stack, cursor, href) {
 
 // ── iOS/iPadOS-style back + forward buttons ───────────────────────────────────
 (function mountNavButtons() {
-    if (document.getElementById('kapple-nav-buttons') || document.getElementById('adam-nav-buttons')) return;
+    if (document.getElementById('kapple-nav-buttons')) return;
 
     // ── Browser-style history stack ───────────────────────────────────────────
     // Home is the initial entry. pushState appends and truncates forward entries
@@ -770,7 +770,7 @@ function _findInNavStack(stack, cursor, href) {
     wrap.appendChild(fwd);
 
     const attach = () => {
-        if (document.getElementById('kapple-nav-buttons') || document.getElementById('adam-nav-buttons')) return;
+        if (document.getElementById('kapple-nav-buttons')) return;
         const nav = document.querySelector('nav.navigation');
         const header = _findNavHeader();
         if (!nav || !header) return;
@@ -804,7 +804,7 @@ function _findInNavStack(stack, cursor, href) {
 
     // Re-attach if SPA navigation removes and recreates the nav element
     new MutationObserver(() => {
-        if (!document.getElementById('kapple-nav-buttons') && !document.getElementById('adam-nav-buttons') && _findNavHeader()) attach();
+        if (!document.getElementById('kapple-nav-buttons') && _findNavHeader()) attach();
         if (document.body.classList.contains('kapple-sidebar-collapsed')) _syncSidebarDOM(true);
     }).observe(document.documentElement, { childList: true, subtree: true });
 })();

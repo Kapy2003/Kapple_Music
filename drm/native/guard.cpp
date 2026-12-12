@@ -56,7 +56,7 @@ __attribute__((constructor)) static void install_sigabrt_handler()
 
 /* ── Guarded entry points ────────────────────────────────────────────────────*/
 
-extern "C" void *aml_open_kd_ctx_guarded(const char *adam, const char *uri)
+extern "C" void *kapple_open_kd_ctx_guarded(const char *adam, const char *uri)
 {
     /* Reinstall our SIGABRT handler on every entry.  The Go runtime
      * re-installs its own SIGABRT handler at various points (goroutine
@@ -95,7 +95,7 @@ extern "C" void *aml_open_kd_ctx_guarded(const char *adam, const char *uri)
     return result;
 }
 
-extern "C" int aml_lib_login_guarded(const char *username, const char *password)
+extern "C" int kapple_lib_login_guarded(const char *username, const char *password)
 {
     int result = -1;
 
@@ -121,7 +121,7 @@ extern "C" int aml_lib_login_guarded(const char *username, const char *password)
     return result;
 }
 
-extern "C" int aml_lib_init_guarded(const drm_lib_config_t *cfg)
+extern "C" int kapple_lib_init_guarded(const drm_lib_config_t *cfg)
 {
     int result = -1;
 
@@ -155,7 +155,7 @@ extern "C" int aml_lib_init_guarded(const drm_lib_config_t *cfg)
  * exception barrier available on Windows; abort recovery is intentionally not
  * emulated because longjmp from a Windows signal handler is not reliable
  * across the Android ELF guest stack. */
-extern "C" void *aml_open_kd_ctx_guarded(const char *adam, const char *uri)
+extern "C" void *kapple_open_kd_ctx_guarded(const char *adam, const char *uri)
 {
     try {
         return drm_lib_open_kd_ctx(adam, uri);
@@ -167,7 +167,7 @@ extern "C" void *aml_open_kd_ctx_guarded(const char *adam, const char *uri)
     return nullptr;
 }
 
-extern "C" int aml_lib_login_guarded(const char *username, const char *password)
+extern "C" int kapple_lib_login_guarded(const char *username, const char *password)
 {
     try {
         return drm_lib_login(username, password);
@@ -179,7 +179,7 @@ extern "C" int aml_lib_login_guarded(const char *username, const char *password)
     return -1;
 }
 
-extern "C" int aml_lib_init_guarded(const drm_lib_config_t *cfg)
+extern "C" int kapple_lib_init_guarded(const drm_lib_config_t *cfg)
 {
     try {
         return drm_lib_init(cfg);

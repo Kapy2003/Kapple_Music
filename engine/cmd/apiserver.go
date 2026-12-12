@@ -473,7 +473,7 @@ type APIServer struct {
 	eagerStart  bool   // launch the drm binary at Start() when a session exists
 	sessionDir  string // session/credential directory guarded by sessionLock
 	sessionLock *drm.SessionLock
-	backendName string              // configured backend name ("adamplay")
+	backendName string              // configured backend name ("kappleplay")
 	scheduler   *prefetch.Scheduler // background cache-warming scheduler
 	diskCache   *diskcache.Cache    // per-track decrypted audio disk cache
 	alac        *alacGate           // parks background ALAC downloads while the player's track starts
@@ -524,11 +524,11 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 	}
 
 	// DRM subsystem constructed first: DRMManager is passed to the PlaybackManager
-	// as a fairplay.CBCSDialer so cbcs.go uses in-process decryption via AdamplayBackend.
-	// BackendConfig carries what AdamplayBackend needs (BaseDir, DeviceInfo).
+	// as a fairplay.CBCSDialer so cbcs.go uses in-process decryption via KappleplayBackend.
+	// BackendConfig carries what KappleplayBackend needs (BaseDir, DeviceInfo).
 	// Resolve the DRM directory marker: use config if set, otherwise auto-discover
 	// drm/drm-native relative to the working directory. Only its directory is
-	// used (AdamplayBackend runs in-process; nothing is executed).
+	// used (KappleplayBackend runs in-process; nothing is executed).
 	drmBinaryPath := cfg.DRMBinaryPath
 	if drmBinaryPath == "" {
 		// Prefer drm directory with libdrm_client.so when present.
@@ -554,8 +554,8 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 	}
 	drmSession := drm.NewSessionManager(drmBaseDir)
 
-	// AdamplayBackend (in-process CGO, libdrm_client.so) is the DRM backend.
-	// AdamplayBackend returns nil when the adamplay_backend build tag is absent.
+	// KappleplayBackend (in-process CGO, libdrm_client.so) is the DRM backend.
+	// KappleplayBackend returns nil when the kappleplay_backend build tag is absent.
 	var drmBackend drm.DRMBackend
 	var drmDir string // directory containing libdrm_client.so and files/
 	if drmBinaryPath != "" {
@@ -589,13 +589,13 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 			},
 			drm.BackendConfig{
 				BaseDir:       drmBaseDir,
-				DisableHiRes:  (os.Getenv("KAPPLE_DISABLE_HIRES") == "1" || os.Getenv("ADAM_DISABLE_HIRES") == "1"),
+				DisableHiRes:  os.Getenv("KAPPLE_DISABLE_HIRES") == "1",
 				GetMusicToken: s.musicUserToken,
 			},
 			drm.DefaultRestartPolicy,
 		)
 	} else {
-		slog.Warn("DRM backend unavailable (adamplay_backend build tag not set); DRM features disabled")
+		slog.Warn("DRM backend unavailable (kappleplay_backend build tag not set); DRM features disabled")
 	}
 	s.session = drmSession
 	s.drmReady = drmBackend != nil
@@ -794,8 +794,8 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 	// (goroutines, heap, GC) — things only the engine process itself can report.
 	// /debug/pprof/* serves standard profiles for flamegraphs.
 	mux.HandleFunc("GET /api/v1/debug/runtime", cors(s.handleRuntimeStats))
-	// pprof heap dumps expose in-memory key material; only register when ADAM_DEBUG=1.
-	if os.Getenv("KAPPLE_DEBUG") == "1" || os.Getenv("ADAM_DEBUG") == "1" {
+	// pprof heap dumps expose in-memory key material; only register when KAPPLE_DEBUG=1.
+	if os.Getenv("KAPPLE_DEBUG") == "1" {
 		mux.HandleFunc("GET /debug/pprof/", httppprof.Index)
 		mux.HandleFunc("GET /debug/pprof/cmdline", httppprof.Cmdline)
 		mux.HandleFunc("GET /debug/pprof/profile", httppprof.Profile)
@@ -809,7 +809,7 @@ func NewAPIServer(port int, cfg ServerConfig) *APIServer {
 	// to include Access-Control-Allow-Private-Network: true when fetching
 	// across localhost ports (CORS-RFC1918 / Private Network Access).
 	s.srv = &http.Server{
-		Handler:           corsPreflightHandler(requireToken(getEnvWithFallback("KAPPLE_API_TOKEN", "ADAM_API_TOKEN"), mux)),
+		Handler:           corsPreflightHandler(requireToken(os.Getenv("KAPPLE_API_TOKEN"), mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
@@ -843,7 +843,7 @@ func (s *APIServer) Start() error {
 	}
 
 	// Eager-start now that the session lock is held.
-	// Retry with exponential backoff: AdamplayBackend initializes drm_init
+	// Retry with exponential backoff: KappleplayBackend initializes drm_init
 	// asynchronously and FairPlay may not be ready immediately. A single immediate
 	// GetAccount would fail with "not ready". We retry until ready or the
 	// 30-second budget is exhausted.
@@ -967,7 +967,7 @@ func isLoopbackHost(hostport string) bool {
 // isAllowedOrigin matches origins exactly by scheme and hostname — a prefix
 // test would also accept e.g. http://localhost.attacker.example. Apart from
 // music.apple.com, only loopback origins on the engine's own port are accepted
-// (ADAM_ALLOW_LOCAL_ORIGINS=1 widens that to any loopback port for local web
+// (KAPPLE_ALLOW_LOCAL_ORIGINS=1 widens that to any loopback port for local web
 // tooling): otherwise any other web app on this machine could drive the
 // unauthenticated API.
 func isAllowedOrigin(origin string) bool {
@@ -981,7 +981,7 @@ func isAllowedOrigin(origin string) bool {
 	if !isLoopbackHost(u.Host) {
 		return false
 	}
-	if os.Getenv("KAPPLE_ALLOW_LOCAL_ORIGINS") == "1" || os.Getenv("ADAM_ALLOW_LOCAL_ORIGINS") == "1" {
+	if os.Getenv("KAPPLE_ALLOW_LOCAL_ORIGINS") == "1" {
 		return true
 	}
 	return u.Port() == enginePort()
@@ -1132,9 +1132,9 @@ func randID() string {
 
 // exportRoots returns the directories exports may write into. The request body that names
 // the output directory comes from a web page, so by default it is confined to the user's
-// home; ADAM_EXPORT_ROOTS (a colon-separated list) replaces that.
+// home; KAPPLE_EXPORT_ROOTS (a colon-separated list) replaces that.
 func exportRoots() []string {
-	if v := getEnvWithFallback("KAPPLE_EXPORT_ROOTS", "ADAM_EXPORT_ROOTS"); v != "" {
+	if v := os.Getenv("KAPPLE_EXPORT_ROOTS"); v != "" {
 		return filepath.SplitList(v)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -1145,9 +1145,9 @@ func exportRoots() []string {
 
 // pickedExportRoots returns the folders the user chose in the app's native folder dialog.
 // The Electron main process writes them, one per line, to the file named by
-// ADAM_EXPORT_PICKED; the page cannot write it, so it cannot widen the roots itself.
+// KAPPLE_EXPORT_PICKED; the page cannot write it, so it cannot widen the roots itself.
 func pickedExportRoots() []string {
-	f := getEnvWithFallback("KAPPLE_EXPORT_PICKED", "ADAM_EXPORT_PICKED")
+	f := os.Getenv("KAPPLE_EXPORT_PICKED")
 	if f == "" {
 		return nil
 	}
@@ -1183,11 +1183,4 @@ func (handshakeNoiseFilter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return log.Writer().Write(p)
-}
-
-func getEnvWithFallback(primary, fallback string) string {
-	if v := os.Getenv(primary); v != "" {
-		return v
-	}
-	return os.Getenv(fallback)
 }

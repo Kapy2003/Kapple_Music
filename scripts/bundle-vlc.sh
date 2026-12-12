@@ -10,8 +10,8 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$REPO/electron/dist/resources/vlc"
-LIBDIR="${KAPPLE_VLC_LIBDIR:-${ADAM_VLC_LIBDIR:-/usr/lib}}"
-SRC="${KAPPLE_VLC_PLUGINS:-${ADAM_VLC_PLUGINS:-$LIBDIR/vlc/plugins}}"
+LIBDIR="${KAPPLE_VLC_LIBDIR:-/usr/lib}"
+SRC="${KAPPLE_VLC_PLUGINS:-$LIBDIR/vlc/plugins}"
 
 if [ "${1:-}" = "--force" ]; then
     rm -rf "$DEST"
@@ -23,7 +23,7 @@ fi
 
 if ! ls "$LIBDIR"/libvlc.so.5.* >/dev/null 2>&1 || [ ! -d "$SRC" ]; then
     echo "error: system VLC not found (looked for $LIBDIR/libvlc.so.5.* and $SRC)." >&2
-    echo "  Install it (e.g. 'sudo pacman -S vlc' / 'sudo apt install vlc') or set ADAM_VLC_LIBDIR / ADAM_VLC_PLUGINS." >&2
+    echo "  Install it (e.g. 'sudo pacman -S vlc' / 'sudo apt install vlc') or set KAPPLE_VLC_LIBDIR / KAPPLE_VLC_PLUGINS." >&2
     exit 1
 fi
 
@@ -84,7 +84,7 @@ done
 
 # FFmpeg libraries matching this VLC's plugins, when third_party/ffmpeg (FFmpeg 9) does not: built by
 # scripts/build-vlc-ffmpeg.sh. They go next to libvlc, which LD_LIBRARY_PATH already covers.
-FFMPEG_LIBDIR="${KAPPLE_VLC_FFMPEG_LIBDIR:-${ADAM_VLC_FFMPEG_LIBDIR:-}}"
+FFMPEG_LIBDIR="${KAPPLE_VLC_FFMPEG_LIBDIR:-}"
 if [ -n "$FFMPEG_LIBDIR" ]; then
     cp -a "$FFMPEG_LIBDIR"/lib*.so.* "$DEST/"
 fi
@@ -122,9 +122,9 @@ done
 [ "$bad" = 0 ] || exit 1
 
 # Nothing bundled may need a newer glibc than the other packaged binaries (2.38 by default; release builds
-# on Ubuntu 22.04 set ADAM_MAX_GLIBC=2.35): a library copied from a rolling distro can require symbols that
+# on Ubuntu 22.04 set KAPPLE_MAX_GLIBC=2.35): a library copied from a rolling distro can require symbols that
 # older systems and the Flatpak runtime lack.
-MAX_GLIBC="${KAPPLE_MAX_GLIBC:-${ADAM_MAX_GLIBC:-2.38}}"
+MAX_GLIBC="${KAPPLE_MAX_GLIBC:-2.38}"
 over=0
 while IFS= read -r f; do
     v="$(objdump -T "$f" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"

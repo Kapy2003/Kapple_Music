@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { validBackstop, writeBackstop, clearCredentialsFlow } from '../drm-signout.mjs';
 
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'adam-signout-'));
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'kapple-signout-'));
 const backstops = (dir) => fs.readdirSync(dir).filter(n => n.startsWith('logout-pending.backstop-'));
 
 test('validBackstop accepts only the two scopes', () => {

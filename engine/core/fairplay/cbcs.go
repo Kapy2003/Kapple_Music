@@ -193,7 +193,7 @@ func (dc *drmConn) close() {
 
 // CBCSDialer is the minimal interface CBCSSource requires to open a
 // FairPlay decryption connection. In production DRMManager implements this,
-// delegating to AdamplayBackend.DialCBCS which returns an in-process net.Pipe().
+// delegating to KappleplayBackend.DialCBCS which returns an in-process net.Pipe().
 //
 // Defined here (not in engine/drm) so that engine/fairplay does not import
 // engine/drm, preserving the one-way dependency: drm → fairplay is forbidden.
@@ -223,13 +223,12 @@ func CBCSSource(adamID string, dialer CBCSDialer, fileURL string, keyURIs []stri
 	}
 }
 
-// upstreamKeyURIs keeps only the key tags on segments 0 (prefetch) and 1
-// (track content key), exactly like zhaarey/apple-music-downloader; later
-// EXT-X-KEY tags are ignored there and every remaining fragment decrypts with
-// the segment-1 key. Returns a copy so the shared playlist is never mutated.
+// upstreamKeyURIs clones the playlist's per-segment key URIs so all key changes
+// (prefetch, initial track key, and any mid-stream rotation) are preserved
+// without mutating the shared playlist slice.
 func upstreamKeyURIs(keyURIs []string) []string {
 	out := make([]string, len(keyURIs))
-	copy(out, keyURIs[:min(2, len(keyURIs))])
+	copy(out, keyURIs)
 	return out
 }
 
@@ -549,8 +548,14 @@ func (s *cbcsSkipSource) sendSeekFragKey(i int, rw *bufio.ReadWriter) error {
 	if i <= s.startFrag || i >= len(s.keyURIs) || s.keyURIs[i] == "" {
 		return nil
 	}
-	if err := alacstream.SwitchKeys(rw); err != nil {
-		return fmt.Errorf("cbcs seek: switch keys at %d: %w", i, err)
+	prevKey := effectiveKeyURI(s.keyURIs, i-1)
+	if s.keyURIs[i] == prevKey {
+		return nil
+	}
+	if prevKey != "" {
+		if err := alacstream.SwitchKeys(rw); err != nil {
+			return fmt.Errorf("cbcs seek: switch keys at %d: %w", i, err)
+		}
 	}
 	if err := alacstream.SendString(rw, keyAdamID(s.adamID, s.keyURIs[i])); err != nil {
 		return fmt.Errorf("cbcs seek: send adamID %d: %w", i, err)

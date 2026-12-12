@@ -89,7 +89,7 @@ test('real spawn ENOENT is caught and reported without repeated retries', async 
     let spawnCount = 0;
     const lifecycle = createEngineLifecycle({
         prepare: async () => {},
-        spawn: () => { spawnCount++; return spawn('/nonexistent/aml-test-engine'); },
+        spawn: () => { spawnCount++; return spawn('/nonexistent/kapple-test-engine'); },
         onError: error => errors.push(error), restartDelay: 5, log: noop,
     });
     await lifecycle.start();
@@ -152,7 +152,7 @@ test('recovery accepts only our exact orphan and rejects active or unrelated own
 });
 
 test('recovery leaves an active owner and the lock file untouched', async () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'adam-lock-test-'));
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'kapple-lock-test-'));
     const lockPath = path.join(directory, 'engine-session.lock');
     writeFileSync(lockPath, `${process.pid}\n`);
     const inode = statSync(lockPath).ino;
@@ -164,7 +164,7 @@ test('recovery leaves an active owner and the lock file untouched', async () => 
 });
 
 test('windows recovery accepts only our exact engine image and port', async () => {
-    const bin = 'C:\\Program Files\\Adam\\resources\\engine.exe';
+    const bin = 'C:\\Program Files\\Kapple Music\\resources\\engine.exe';
     const q = info => async () => info;
     const ok = { exe: bin.toLowerCase(), cmdline: `"${bin}" --api 20025` };
     assert.equal(await isOwnedOrphanWindows(4242, bin, 20025, q(ok)), true);
@@ -177,7 +177,7 @@ test('windows recovery accepts only our exact engine image and port', async () =
 });
 
 test('windows recovery never touches an unowned lock holder', async () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'adam-lock-win-'));
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'kapple-lock-win-'));
     const lockPath = path.join(directory, 'engine-session.lock');
     writeFileSync(lockPath, '4242\n');
     try {

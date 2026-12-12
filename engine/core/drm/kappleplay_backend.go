@@ -1,4 +1,4 @@
-//go:build (linux || windows) && (kappleplay_backend || adamplay_backend)
+//go:build (linux || windows) && kappleplay_backend
 
 package drm
 
@@ -47,8 +47,8 @@ void *hybris_open_kd_ctx_from_uri(const char *adam, const char *uri, unsigned *e
 int  hybris_backend_decrypt(void *ctx, unsigned epoch, uint8_t *data, uint32_t len);
 
 // ── CGO bridge function pointers ────────────────────────────────────────────
-extern void adamplayBridgeAuth(char *ctype, char *buf, int size, void *ud);
-extern void adamplayBridgeState(char *state, void *ud);
+extern void kappleplayBridgeAuth(char *ctype, char *buf, int size, void *ud);
+extern void kappleplayBridgeState(char *state, void *ud);
 */
 import "C"
 
@@ -70,8 +70,8 @@ import (
 	"unsafe"
 )
 
-// adamplayBackend implements the DRM backend using the native implementation
-type adamplayBackend struct {
+// kappleplayBackend implements the DRM backend using the native implementation
+type kappleplayBackend struct {
 	mu      sync.Mutex
 	config  BackendConfig
 	drmDir  string // directory containing libdrm_client.so and files/
@@ -108,7 +108,7 @@ var errBackendStopped = errors.New("DRM backend is not running")
 // enter registers one call into the C library. gen is the generation the caller's
 // state (key contexts) belongs to, or 0 for calls that carry none. The returned func
 // must be called when the call is done.
-func (b *adamplayBackend) enter(gen uint64) (leave func(), err error) {
+func (b *kappleplayBackend) enter(gen uint64) (leave func(), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.running || (gen != 0 && gen != b.gen) {
@@ -118,7 +118,7 @@ func (b *adamplayBackend) enter(gen uint64) (leave func(), err error) {
 	return b.leave, nil
 }
 
-func (b *adamplayBackend) leave() {
+func (b *kappleplayBackend) leave() {
 	b.mu.Lock()
 	b.active--
 	if b.active == 0 && b.drained != nil {
@@ -128,16 +128,16 @@ func (b *adamplayBackend) leave() {
 	b.mu.Unlock()
 }
 
-func (b *adamplayBackend) currentGen() uint64 {
+func (b *kappleplayBackend) currentGen() uint64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.gen
 }
 
-// AdamplayBackend creates the in-process Widevine DRM backend
+// KappleplayBackend creates the in-process FairPlay/Widevine DRM backend
 // drmDir is the directory containing libdrm_client.so and files/ folder with credentials
 func KappleplayBackend(drmDir string) DRMBackend {
-	b := &adamplayBackend{
+	b := &kappleplayBackend{
 		drmDir:  drmDir,
 		eventCh: make(chan DRMEvent, 16),
 		stateCh: make(chan string, 16),
@@ -154,7 +154,7 @@ func KappleplayBackend(drmDir string) DRMBackend {
 }
 
 // Start launches the native DRM backend
-func (b *adamplayBackend) Start(ctx context.Context, cfg BackendConfig) error {
+func (b *kappleplayBackend) Start(ctx context.Context, cfg BackendConfig) error {
 	if cfg.Credentials.Email != "" {
 		// A session-reuse start may still be loading FairPlay in the background; a sign-in
 		// must not drive the same libraries at the same time.
@@ -230,9 +230,9 @@ func (b *adamplayBackend) Start(ctx context.Context, cfg BackendConfig) error {
 		password:        nil,
 		device_info:     cDeviceInfo,
 		offline_only:    0,
-		auth_callback:   (C.drm_auth_callback_t)(C.adamplayBridgeAuth),
+		auth_callback:   (C.drm_auth_callback_t)(C.kappleplayBridgeAuth),
 		auth_user_data:  nil,
-		state_callback:  (C.drm_state_callback_t)(C.adamplayBridgeState),
+		state_callback:  (C.drm_state_callback_t)(C.kappleplayBridgeState),
 		// Pass stateCh as userdata via cgo.Handle
 		state_user_data: b.stateBox,
 	}
@@ -320,14 +320,14 @@ func (b *adamplayBackend) Start(ctx context.Context, cfg BackendConfig) error {
 // ready (nil when it is). Errors about this installation start with SetupErrorPrefix. It is called either from Start (login flow, b.mu held) or
 // from a background goroutine (session reuse, b.mu not held), so it must not
 // touch b.mu or b.hybrisReady; the caller records the result.
-func (b *adamplayBackend) runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir string, cfg BackendConfig) error {
+func (b *kappleplayBackend) runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir string, cfg BackendConfig) error {
 	// Guard: libhybris-core.so calls exit(1) if q.so is missing.
 	qso := filepath.Join(hybrisLinkerDir, "q.so")
 	if _, err := os.Stat(qso); err != nil {
-		return setupError("the Android linker shim is missing (%s); reinstall Adam", qso)
+		return setupError("the Android linker shim is missing (%s); reinstall Kapple Music", qso)
 	}
 	if _, err := os.Stat(lib64Dir); err != nil {
-		return setupError("the FairPlay libraries are not installed (looked in %s); restart Adam to download them, or run scripts/fetch-fairplay-libs.sh", lib64Dir)
+		return setupError("the FairPlay libraries are not installed (looked in %s); restart Kapple Music to download them, or run scripts/fetch-fairplay-libs.sh", lib64Dir)
 	}
 
 	cLinker := C.CString(hybrisLinkerDir)
@@ -359,7 +359,7 @@ func (b *adamplayBackend) runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir strin
 	}
 	cDevice := deviceInfoCString(baseDir)
 	defer C.free(unsafe.Pointer(cDevice))
-	fpRet := C.hybris_fairplay_init(cBase, cDevice, cLib64b, cFPUser, cFPPass, (C.drm_auth_callback_t)(C.adamplayBridgeAuth), b.authBox)
+	fpRet := C.hybris_fairplay_init(cBase, cDevice, cLib64b, cFPUser, cFPPass, (C.drm_auth_callback_t)(C.kappleplayBridgeAuth), b.authBox)
 	C.free(unsafe.Pointer(cBase))
 	C.free(unsafe.Pointer(cLib64b))
 	if cFPUser != nil {
@@ -385,7 +385,7 @@ func (b *adamplayBackend) runHybrisInit(baseDir, lib64Dir, hybrisLinkerDir strin
 
 // signIn runs the FairPlay sign-in and gives up when ctx ends. The native call cannot be
 // interrupted: after a timeout it finishes in the background and its outcome is only logged.
-func (b *adamplayBackend) signIn(ctx context.Context, baseDir, lib64Dir, linkerDir string, cfg BackendConfig) error {
+func (b *kappleplayBackend) signIn(ctx context.Context, baseDir, lib64Dir, linkerDir string, cfg BackendConfig) error {
 	res := make(chan error, 1)
 	go func() { res <- b.runHybrisInit(baseDir, lib64Dir, linkerDir, cfg) }()
 	select {
@@ -396,7 +396,7 @@ func (b *adamplayBackend) signIn(ctx context.Context, baseDir, lib64Dir, linkerD
 			if err := <-res; err != nil {
 				log.Printf("[drm] sign-in finished after the timeout: %v", err)
 			} else {
-				log.Printf("[drm] sign-in finished after the timeout; restart Adam to use it")
+				log.Printf("[drm] sign-in finished after the timeout; restart Kapple Music to use it")
 			}
 		}()
 		return fmt.Errorf("sign-in timed out: %w", ctx.Err())
@@ -404,7 +404,7 @@ func (b *adamplayBackend) signIn(ctx context.Context, baseDir, lib64Dir, linkerD
 }
 
 // emitState sends a DRMEvent snapshot onto the event channel (non-blocking).
-func (b *adamplayBackend) emitState(st DRMState, msg string) {
+func (b *kappleplayBackend) emitState(st DRMState, msg string) {
 	select {
 	case b.eventCh <- DRMEvent{Snapshot: DRMSnapshot{State: st, Timestamp: time.Now(), Message: msg}}:
 	default:
@@ -412,7 +412,7 @@ func (b *adamplayBackend) emitState(st DRMState, msg string) {
 }
 
 // emitFairPlayReady emits a FairPlayReady event after hybris succeeds.
-func (b *adamplayBackend) emitFairPlayReady() {
+func (b *kappleplayBackend) emitFairPlayReady() {
 	b.emitState(DRMState{
 		Process:  ProcessRunning,
 		Manager:  ManagerReady,
@@ -422,7 +422,7 @@ func (b *adamplayBackend) emitFairPlayReady() {
 }
 
 // Authenticate ensures an authenticated DRM context exists
-func (b *adamplayBackend) Authenticate(ctx context.Context) error {
+func (b *kappleplayBackend) Authenticate(ctx context.Context) error {
 	// For native backend, authentication is handled by callbacks
 	// Just verify we're running
 	b.mu.Lock()
@@ -437,7 +437,7 @@ func (b *adamplayBackend) Authenticate(ctx context.Context) error {
 
 // quiesce refuses new calls into the C library and waits (bounded) for the ones already
 // inside it to finish. It reports whether everything drained in time.
-func (b *adamplayBackend) quiesce(timeout time.Duration) bool {
+func (b *kappleplayBackend) quiesce(timeout time.Duration) bool {
 	b.mu.Lock()
 	b.running = false
 	var wait chan struct{}
@@ -463,7 +463,7 @@ func (b *adamplayBackend) quiesce(timeout time.Duration) bool {
 // (e.g. MUSIC_TOKEN was missing on eager-start). It writes the token to disk
 // and retries hybris_fairplay_init without a full Stop/Start cycle.
 // Implements the optional FairPlayRetrier interface checked by NoteWebSession.
-func (b *adamplayBackend) RetryFairPlay(mut string) {
+func (b *kappleplayBackend) RetryFairPlay(mut string) {
 	if !b.retrying.CompareAndSwap(false, true) {
 		return
 	}
@@ -514,7 +514,7 @@ func (b *adamplayBackend) RetryFairPlay(mut string) {
 	cLib64 := C.CString(lib64Dir)
 	cDevice := deviceInfoCString(baseDir)
 	defer C.free(unsafe.Pointer(cDevice))
-	fpRet := C.hybris_fairplay_init(cBase, cDevice, cLib64, nil, nil, (C.drm_auth_callback_t)(C.adamplayBridgeAuth), b.authBox)
+	fpRet := C.hybris_fairplay_init(cBase, cDevice, cLib64, nil, nil, (C.drm_auth_callback_t)(C.kappleplayBridgeAuth), b.authBox)
 	C.free(unsafe.Pointer(cBase))
 	C.free(unsafe.Pointer(cLib64))
 	if fpRet != 0 {
@@ -530,7 +530,7 @@ func (b *adamplayBackend) RetryFairPlay(mut string) {
 
 // Stop shuts down the native DRM backend. New calls are refused at once; calls already
 // inside the C library get a bounded time to finish before it is torn down.
-func (b *adamplayBackend) Stop() error {
+func (b *kappleplayBackend) Stop() error {
 	if !b.quiesce(15 * time.Second) {
 		log.Printf("[drm] Stop: calls still inside the DRM library after 15s — shutting down anyway")
 	}
@@ -542,14 +542,14 @@ func (b *adamplayBackend) Stop() error {
 }
 
 // Running reports whether the backend is currently operational
-func (b *adamplayBackend) Running() bool {
+func (b *kappleplayBackend) Running() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.running
 }
 
 // SetAuthSource registers the AuthSource
-func (b *adamplayBackend) SetAuthSource(src AuthSource) {
+func (b *kappleplayBackend) SetAuthSource(src AuthSource) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.authSrc = src
@@ -557,7 +557,7 @@ func (b *adamplayBackend) SetAuthSource(src AuthSource) {
 }
 
 // GetM3U8 returns the HLS URL for an asset
-func (b *adamplayBackend) GetM3U8(ctx context.Context, adamID uint64) (string, error) {
+func (b *kappleplayBackend) GetM3U8(ctx context.Context, adamID uint64) (string, error) {
 	leave, err := b.enter(0)
 	if err != nil {
 		return "", err
@@ -573,14 +573,14 @@ func (b *adamplayBackend) GetM3U8(ctx context.Context, adamID uint64) (string, e
 }
 
 // SetAccountFallback registers the source GetAccount uses when there are no credential files.
-func (b *adamplayBackend) SetAccountFallback(fn func() AccountInfo) {
+func (b *kappleplayBackend) SetAccountFallback(fn func() AccountInfo) {
 	b.mu.Lock()
 	b.accountFallback = fn
 	b.mu.Unlock()
 }
 
 // GetAccount returns the account information
-func (b *adamplayBackend) GetAccount(ctx context.Context) (AccountInfo, error) {
+func (b *kappleplayBackend) GetAccount(ctx context.Context) (AccountInfo, error) {
 	leave, err := b.enter(0)
 	if err != nil {
 		return AccountInfo{}, err
@@ -610,7 +610,7 @@ func (b *adamplayBackend) GetAccount(ctx context.Context) (AccountInfo, error) {
 }
 
 // GetProgressiveMVURL returns the progressive download URL and download key
-func (b *adamplayBackend) GetProgressiveMVURL(ctx context.Context, adamID uint64) (url string, downloadKey string, err error) {
+func (b *kappleplayBackend) GetProgressiveMVURL(ctx context.Context, adamID uint64) (url string, downloadKey string, err error) {
 	leave, err := b.enter(0)
 	if err != nil {
 		return "", "", err
@@ -651,7 +651,7 @@ func (b *adamplayBackend) GetProgressiveMVURL(ctx context.Context, adamID uint64
 }
 
 // DecryptItunSamples decrypts itun-encrypted samples
-func (b *adamplayBackend) DecryptItunSamples(ctx context.Context, adamID uint64, samples [][]byte) ([][]byte, error) {
+func (b *kappleplayBackend) DecryptItunSamples(ctx context.Context, adamID uint64, samples [][]byte) ([][]byte, error) {
 	leave, err := b.enter(0)
 	if err != nil {
 		return nil, err
@@ -693,7 +693,7 @@ const defaultKeyURI = "skd://itunes.apple.com/P000000000/s1/e1"
 // as soon as FairPlay is up, as the wrapper's refresh_decrypt_ctx() does. The
 // first call pays the ~5 s Android class loading, and getKdContext caches the
 // context, so segment 0 of every ALAC track decrypts without waiting.
-func (b *adamplayBackend) warmDefaultKeyContext() {
+func (b *kappleplayBackend) warmDefaultKeyContext() {
 	leave, err := b.enter(b.currentGen())
 	if err != nil {
 		return
@@ -709,10 +709,10 @@ func (b *adamplayBackend) warmDefaultKeyContext() {
 }
 
 // InProcess marks DialCBCS connections as in-process pipes (see DRMManager.InProcess).
-func (b *adamplayBackend) InProcess() bool { return true }
+func (b *kappleplayBackend) InProcess() bool { return true }
 
 // DialCBCS opens a CBCS decryption connection
-func (b *adamplayBackend) DialCBCS(ctx context.Context) (net.Conn, error) {
+func (b *kappleplayBackend) DialCBCS(ctx context.Context) (net.Conn, error) {
 	// For native backend, use a pipe
 	client, server := net.Pipe()
 	gen := b.currentGen() // key contexts opened below belong to this run of the backend
@@ -797,12 +797,12 @@ func (b *adamplayBackend) DialCBCS(ctx context.Context) (net.Conn, error) {
 }
 
 // Events returns the event channel
-func (b *adamplayBackend) Events() <-chan DRMEvent {
+func (b *kappleplayBackend) Events() <-chan DRMEvent {
 	return b.eventCh
 }
 
 // stateLoop processes state changes from C callbacks
-func (b *adamplayBackend) stateLoop() {
+func (b *kappleplayBackend) stateLoop() {
 	for state := range b.stateCh {
 		// Parse state string and emit event
 		result := ParseStateFile(state)
@@ -855,11 +855,9 @@ func resolveLib64Dir(baseDir string) string {
 		return cand
 	}
 	if uDir, err := os.UserConfigDir(); err == nil {
-		for _, app := range []string{"kapple-music", "adam"} {
-			c := filepath.Join(uDir, app, "drm", "rootfs", "system", "lib64")
-			if _, e := os.Stat(c); e == nil {
-				return c
-			}
+		c := filepath.Join(uDir, "kapple-music", "drm", "rootfs", "system", "lib64")
+		if _, e := os.Stat(c); e == nil {
+			return c
 		}
 	}
 	return cand
@@ -884,11 +882,9 @@ func resolveHybrisLinkerDir(exePath string, drmDir string, baseDir string) strin
 		return cand
 	}
 	if uDir, err := os.UserConfigDir(); err == nil {
-		for _, app := range []string{"kapple-music", "adam"} {
-			c := filepath.Join(uDir, app, "drm", "hybris-linker")
-			if _, e := os.Stat(c); e == nil {
-				return c
-			}
+		c := filepath.Join(uDir, "kapple-music", "drm", "hybris-linker")
+		if _, e := os.Stat(c); e == nil {
+			return c
 		}
 	}
 	return cand
@@ -900,11 +896,9 @@ func findSessionReadyMarker(baseDir string) string {
 		return cand
 	}
 	if uDir, err := os.UserConfigDir(); err == nil {
-		for _, app := range []string{"kapple-music", "adam"} {
-			c := filepath.Join(uDir, app, "drm", "files", "session-ready")
-			if _, e := os.Stat(c); e == nil {
-				return c
-			}
+		c := filepath.Join(uDir, "kapple-music", "drm", "files", "session-ready")
+		if _, e := os.Stat(c); e == nil {
+			return c
 		}
 	}
 	return ""
@@ -915,11 +909,11 @@ type authSrcHolder struct{ src AuthSource }
 // twoFactorTimeout bounds how long sign-in waits for the code the user types in.
 const twoFactorTimeout = 5 * time.Minute
 
-// answerChallenge is called (via adamplayBridgeAuth) when Apple's sign-in needs
+// answerChallenge is called (via kappleplayBridgeAuth) when Apple's sign-in needs
 // input. For a verification code it raises a two-factor challenge, which the
 // Settings sign-in form shows as a code field, and blocks until the user submits
 // it. Returns "" when nothing was entered, which fails that sign-in attempt.
-func (b *adamplayBackend) answerChallenge(kind string) string {
+func (b *kappleplayBackend) answerChallenge(kind string) string {
 	if kind != "2fa" {
 		return ""
 	}
@@ -941,9 +935,4 @@ func (b *adamplayBackend) answerChallenge(kind string) string {
 		return ""
 	}
 	return verificationDigits(code)
-}
-
-// AdamplayBackend is kept for backwards compatibility.
-func AdamplayBackend(drmDir string) DRMBackend {
-	return KappleplayBackend(drmDir)
 }

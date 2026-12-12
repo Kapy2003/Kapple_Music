@@ -109,7 +109,7 @@ build_stub() {
     fi
     for compiler in cc gcc clang; do
         if command -v "$compiler" >/dev/null 2>&1; then
-            echo "char aml_empty_stub;" | "$compiler" -shared -fPIC -nostdlib -O2 -Wl,--hash-style=both -Wl,-soname,"$stub_name" $map_flag -x c - -o "$DEST/$stub_name" 2>/dev/null && chmod 644 "$DEST/$stub_name" && break
+            echo "char kapple_empty_stub;" | "$compiler" -shared -fPIC -nostdlib -O2 -Wl,--hash-style=both -Wl,-soname,"$stub_name" $map_flag -x c - -o "$DEST/$stub_name" 2>/dev/null && chmod 644 "$DEST/$stub_name" && break
         fi
     done
     rm -f "$DEST/.libdl.map"

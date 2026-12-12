@@ -1,4 +1,4 @@
-//go:build (!kappleplay_backend && !adamplay_backend) || !(linux || windows)
+//go:build !kappleplay_backend || !(linux || windows)
 
 package drm
 
@@ -7,9 +7,4 @@ package drm
 // apiserver.go from failing to compile when the tag is not set.
 func KappleplayBackend(drmDir string) DRMBackend {
 	return nil
-}
-
-// AdamplayBackend is an alias for backwards compatibility.
-func AdamplayBackend(drmDir string) DRMBackend {
-	return KappleplayBackend(drmDir)
 }

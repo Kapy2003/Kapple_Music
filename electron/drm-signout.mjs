@@ -35,7 +35,7 @@ export function writeBackstop(dir, scope, { fs = nodeFs, randomBytes = nodeRando
         return { committed: false, durable: false, error: e.message };
     }
     // Windows cannot open a directory to fsync it: there directory-entry durability
-    // is not guaranteed (Adam has no DRM sign-in on Windows).
+    // is not guaranteed (Kapple Music has no DRM sign-in on Windows).
     if (platform === 'win32') return { committed: true, durable: false };
     try {
         const dfd = fs.openSync(dir, 'r');

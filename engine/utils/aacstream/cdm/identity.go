@@ -23,13 +23,13 @@ import (
 var configDir = appdir.Config
 
 // IdentityDir is where the per-device Widevine identity is stored:
-// $ADAM_ADAMPLAY_DIR, else <user config dir>/adam/adamplay.
+// $KAPPLE_KAPPLEPLAY_DIR, else <user config dir>/kapple-music/kappleplay.
 // It holds device_private_key (PEM) and device_client_id_blob (raw bytes).
 func IdentityDir() string {
-	if d := os.Getenv("ADAM_ADAMPLAY_DIR"); d != "" {
+	if d := os.Getenv("KAPPLE_KAPPLEPLAY_DIR"); d != "" {
 		return d
 	}
-	return filepath.Join(configDir(), "adamplay")
+	return filepath.Join(configDir(), "kappleplay")
 }
 
 var initMu sync.Mutex // concurrent callers must not each generate or migrate an identity
@@ -75,20 +75,10 @@ func persistIdentity(dir, key string, cid []byte) error {
 	return writeFileAtomic(filepath.Join(dir, "device_private_key"), []byte(key), 0o600)
 }
 
-// legacyIdentityDirs are where earlier versions kept a working device identity.
-func legacyIdentityDirs() []string {
-	cfg := configDir()
-	return []string{
-		filepath.Join(cfg, "widevine"),
-		filepath.Join(filepath.Dir(cfg), "musickit-sdk-linux", "widevine"),
-	}
-}
-
 // InitConstants selects the device identity, in order of preference:
 //  1. the identity in IdentityDir,
-//  2. one left by an earlier version (copied into IdentityDir so it is kept),
-//  3. a freshly generated identity, only when ADAM_GENERATE_IDENTITY=1,
-//  4. the built-in default.
+//  2. a freshly generated identity, only when KAPPLE_GENERATE_IDENTITY=1,
+//  3. the built-in default.
 //
 // Generation is opt-in because a self-made identity has no certificate chain and the
 // license server rejects it (code -42585); real device identities are accepted.
@@ -103,24 +93,7 @@ func InitConstants() {
 		return
 	}
 
-	if os.Getenv("ADAM_ADAMPLAY_DIR") == "" { // an explicit directory is never second-guessed
-		for _, old := range legacyIdentityDirs() {
-			key, cid, ok := readIdentity(old)
-			if !ok {
-				continue
-			}
-			if err := persistIdentity(dir, key, cid); err != nil {
-				slog.Warn("kappleplay: cannot copy legacy identity, using it in place",
-					slog.String("from", old), slog.String("err", err.Error()))
-			} else {
-				slog.Info("kappleplay: migrated device identity", slog.String("from", old), slog.String("to", dir))
-			}
-			DefaultPrivateKey, DefaultClientID = key, cid
-			return
-		}
-	}
-
-	if os.Getenv("KAPPLE_GENERATE_IDENTITY") == "1" || os.Getenv("ADAM_GENERATE_IDENTITY") == "1" {
+	if os.Getenv("KAPPLE_GENERATE_IDENTITY") == "1" {
 		key, cid, err := generateIdentity()
 		if err == nil {
 			err = persistIdentity(dir, key, cid)

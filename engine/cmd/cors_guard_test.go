@@ -136,7 +136,7 @@ func TestCircuitBreakerStates(t *testing.T) {
 }
 
 func TestAllowLocalOriginsOptIn(t *testing.T) {
-	t.Setenv("ADAM_ALLOW_LOCAL_ORIGINS", "1")
+	t.Setenv("KAPPLE_ALLOW_LOCAL_ORIGINS", "1")
 	if !isAllowedOrigin("http://localhost:5173") {
 		t.Fatal("opt-in must allow any loopback port")
 	}

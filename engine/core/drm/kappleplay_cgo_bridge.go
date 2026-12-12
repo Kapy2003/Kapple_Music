@@ -1,4 +1,4 @@
-//go:build (linux || windows) && (kappleplay_backend || adamplay_backend)
+//go:build (linux || windows) && kappleplay_backend
 
 package drm
 
@@ -14,11 +14,11 @@ import (
 	"unsafe"
 )
 
-// adamplayBridgeAuth is the wrapper's auth callback: it fills buf (size bytes,
+// kappleplayBridgeAuth is the wrapper's auth callback: it fills buf (size bytes,
 // NUL-terminated) with the user's reply, blocking until they have entered it.
 //
-//export adamplayBridgeAuth
-func adamplayBridgeAuth(cType *C.char, buf *C.char, size C.int, ud unsafe.Pointer) {
+//export kappleplayBridgeAuth
+func kappleplayBridgeAuth(cType *C.char, buf *C.char, size C.int, ud unsafe.Pointer) {
 	if size <= 0 || buf == nil {
 		return
 	}
@@ -26,7 +26,7 @@ func adamplayBridgeAuth(cType *C.char, buf *C.char, size C.int, ud unsafe.Pointe
 	if ud == nil {
 		return
 	}
-	b, ok := cgo.Handle(*(*uintptr)(ud)).Value().(*adamplayBackend)
+	b, ok := cgo.Handle(*(*uintptr)(ud)).Value().(*kappleplayBackend)
 	if !ok {
 		return
 	}
@@ -37,8 +37,8 @@ func adamplayBridgeAuth(cType *C.char, buf *C.char, size C.int, ud unsafe.Pointe
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(buf)), int(size)), reply)
 }
 
-//export adamplayBridgeState
-func adamplayBridgeState(cState *C.char, ud unsafe.Pointer) {
+//export kappleplayBridgeState
+func kappleplayBridgeState(cState *C.char, ud unsafe.Pointer) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 

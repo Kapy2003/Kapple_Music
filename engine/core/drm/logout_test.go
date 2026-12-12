@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// fakeBackend behaves like adamplayBackend where sign-out depends on it: Start
+// fakeBackend behaves like kappleplayBackend where sign-out depends on it: Start
 // holds the backend lock (a sign-in waiting for a code keeps it), Stop needs it.
 type fakeBackend struct {
 	crashStub

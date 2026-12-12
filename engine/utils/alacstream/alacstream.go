@@ -186,6 +186,9 @@ func cbcsFullSubsampleDecrypt(data []byte, conn *bufio.ReadWriter) error {
 	// function would just return them as-is, but we're truncating the data here
 	// for clarity and interoperability
 	truncatedLen := len(data) & ^0xf
+	if truncatedLen == 0 {
+		return nil
+	}
 	// send the whole chunk at once
 	err := binary.Write(conn, binary.LittleEndian, uint32(truncatedLen))
 	if err != nil {
@@ -330,13 +333,22 @@ func cbcsDecryptSamples(samples []mp4.FullSample, conn *bufio.ReadWriter,
 	return nil
 }
 
-func DecryptFragment(frag *mp4.Fragment, tracks map[uint32]mp4.DecryptTrackInfo, conn *bufio.ReadWriter) error {
+func DecryptFragment(frag *mp4.Fragment, tracks map[uint32]mp4.DecryptTrackInfo, conn *bufio.ReadWriter) (retErr error) {
 	moof := frag.Moof
 	var bytesRemoved uint64 = 0
 
 	if moof == nil {
 		return fmt.Errorf("fragment has no moof")
 	}
+	var mdatBackup []byte
+	if frag.Mdat != nil && len(frag.Mdat.Data) > 0 {
+		mdatBackup = append([]byte(nil), frag.Mdat.Data...)
+	}
+	defer func() {
+		if retErr != nil && mdatBackup != nil && frag.Mdat != nil {
+			copy(frag.Mdat.Data, mdatBackup)
+		}
+	}()
 	for _, traf := range moof.Trafs {
 		if traf.Tfhd == nil {
 			return fmt.Errorf("traf without tfhd")

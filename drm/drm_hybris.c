@@ -317,9 +317,9 @@ int hybris_backend_init(
  * Android-style automatic refresh / recovery state machine) and key-context
  * derivation come from the vendored host-native wrapper in native/ (drm_lib_*).
  */
-extern int aml_lib_init_guarded(const drm_lib_config_t *cfg);
-extern int aml_lib_login_guarded(const char *username, const char *password);
-extern void *aml_open_kd_ctx_guarded(const char *adam, const char *uri);
+extern int kapple_lib_init_guarded(const drm_lib_config_t *cfg);
+extern int kapple_lib_login_guarded(const char *username, const char *password);
+extern void *kapple_open_kd_ctx_guarded(const char *adam, const char *uri);
 
 static void wrapper_state_cb(const char *state, void *ud)
 {
@@ -336,7 +336,7 @@ int hybris_fairplay_init(const char *base_dir, const char *device_info,
     if (g_hybris.fairplay_inited) {
         /* Already initialized — if new credentials are supplied, log in now. */
         if (username && password)
-            return aml_lib_login_guarded(username, password);
+            return kapple_lib_login_guarded(username, password);
         return 0;
     }
 
@@ -351,7 +351,7 @@ int hybris_fairplay_init(const char *base_dir, const char *device_info,
     cfg.auth_cb = auth_cb; /* 2FA codes come from the app, not the terminal */
     cfg.auth_ud = auth_ud;
 
-    int rc = aml_lib_init_guarded(&cfg);
+    int rc = kapple_lib_init_guarded(&cfg);
     if (rc == 0) g_hybris.fairplay_inited = 1;
     return rc;
 }
@@ -380,7 +380,7 @@ void *hybris_open_kd_ctx_from_uri(const char *adam, const char *uri, unsigned *e
     }
     pthread_mutex_lock(&g_fp_call_mutex);
     if (epoch) *epoch = __atomic_load_n(&g_decrypt_epoch, __ATOMIC_SEQ_CST);
-    void *ctx = aml_open_kd_ctx_guarded(adam, uri);
+    void *ctx = kapple_open_kd_ctx_guarded(adam, uri);
     pthread_mutex_unlock(&g_fp_call_mutex);
     if (!ctx)
         fprintf(stderr, "[hybris] key context failed for adam=%s uri=%s\n", adam, uri);

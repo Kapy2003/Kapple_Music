@@ -7,11 +7,11 @@ export function installTransportControls({ root = document, state, command }) {
     const playIcon = '<svg viewBox="0 0 32 28" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M10 4v20l16-10z"/></svg>';
     const pauseIcon = '<svg viewBox="0 0 32 28" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M10 4h4v20h-4zm8 0h4v20h-4z"/></svg>';
     function button(host, action, icon, label) {
-        let b = host.querySelector('[data-aml-transport]');
+        let b = host.querySelector('[data-kapple-transport]');
         if (!b) {
             b = root.createElement('button');
-            b.dataset.amlTransport = action;
-            b.dataset.testid = `aml-transport-${action}`;
+            b.dataset.kappleTransport = action;
+            b.dataset.testid = `kapple-transport-${action}`;
             b.style.cssText = 'display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer';
             b.onclick = event => {
                 event.preventDefault(); event.stopImmediatePropagation();
@@ -27,14 +27,14 @@ export function installTransportControls({ root = document, state, command }) {
     function restore() {
         for (const [node, display] of original) node.style.display = display;
         original.clear();
-        root.querySelectorAll('[data-aml-transport]').forEach(b => b.remove());
+        root.querySelectorAll('[data-kapple-transport]').forEach(b => b.remove());
     }
     function sync() {
         const s = state();
         for (const node of original.keys()) if (!node.isConnected) original.delete(node);
         if (!s.active) { restore(); return; }
         for (const host of root.querySelectorAll('amp-playback-controls-play, amp-playback-controls-item-skip')) {
-            for (const native of host.querySelectorAll('button:not([data-aml-transport])')) {
+            for (const native of host.querySelectorAll('button:not([data-kapple-transport])')) {
                 if (!original.has(native)) original.set(native, native.style.display);
                 if (native.style.display !== 'none') native.style.display = 'none';
             }

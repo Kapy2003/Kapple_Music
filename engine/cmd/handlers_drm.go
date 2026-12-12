@@ -16,7 +16,7 @@ import (
 // and session age metadata for proactive refresh coordination.
 type drmStatusResponse struct {
 	drm.DRMSnapshot
-	// Available is false when this build has no DRM layer (built without adamplay_backend): the session can
+	// Available is false when this build has no DRM layer (built without kappleplay_backend): the session can
 	// never become ready, which the other fields cannot tell apart from "not ready yet".
 	Available    bool          `json:"available"`
 	Backend      backendStatus `json:"backend"`

@@ -8,7 +8,7 @@ import (
 
 // AuthCoordinator implements AuthSource and bridges the engine's intent API
 // (Login, SubmitChallenge) with the backend's credential callbacks
-// (adamplayBridgeAuth CGO callback in AdamplayBackend).
+// (kappleplayBridgeAuth CGO callback in KappleplayBackend).
 //
 // The coordination model:
 //

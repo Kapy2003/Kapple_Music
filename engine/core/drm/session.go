@@ -25,11 +25,11 @@ const sessionValidityTTL = 4 * time.Hour
 //
 // SessionManager does NOT own:
 //
-//	live authenticated state — that's AdamplayBackend (drm_init state)
+//	live authenticated state — that's KappleplayBackend (drm_init state)
 //	Apple credentials — that's AuthCoordinator
 //
 // Nothing outside this type reads or deletes the files it owns.
-// AdamplayBackend writes drm-state; SessionManager provides the path.
+// KappleplayBackend writes drm-state; SessionManager provides the path.
 //
 // Session validity is behavioral, not purely filesystem-based. A session is
 // considered Valid only when:
@@ -78,7 +78,7 @@ func (s *SessionManager) web() (mut, storefront string) {
 }
 
 // HasSession reports whether an Apple account is signed in: the session-ready
-// marker written by adamplay_backend after a successful hybris_fairplay_init exists.
+// marker written by kappleplay_backend after a successful hybris_fairplay_init exists.
 // A web-player token alone is not a session: lossless needs the in-app sign-in, and
 // counting the token made a signed-out engine report "signed in" again (and start
 // the backend) as soon as the page sent it. The token is still read for
@@ -89,16 +89,11 @@ func (s *SessionManager) web() (mut, storefront string) {
 // no session: it is about to be removed and must not be used meanwhile.
 func (s *SessionManager) HasSession() bool {
 	if _, err := os.Stat(filepath.Join(s.baseDir, "session-ready")); err != nil {
-		found := false
-		if uDir, err := os.UserConfigDir(); err == nil {
-			for _, app := range []string{"kapple-music", "adam"} {
-				if _, e := os.Stat(filepath.Join(uDir, app, "drm", "files", "session-ready")); e == nil {
-					found = true
-					break
-				}
-			}
+		uDir, err := os.UserConfigDir()
+		if err != nil {
+			return false
 		}
-		if !found {
+		if _, e := os.Stat(filepath.Join(uDir, "kapple-music", "drm", "files", "session-ready")); e != nil {
 			return false
 		}
 	}

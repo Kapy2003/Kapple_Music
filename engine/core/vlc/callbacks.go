@@ -6,10 +6,10 @@ package vlc
 #include <sys/types.h>
 #include <vlc/vlc.h>
 
-extern int     adamVlcOpen(void *opaque, void **datap, uint64_t *sizep);
-extern ssize_t adamVlcRead(void *opaque, unsigned char *buf, size_t len);
-extern int     adamVlcSeek(void *opaque, uint64_t offset);
-extern void    adamVlcClose(void *opaque);
+extern int     kappleVlcOpen(void *opaque, void **datap, uint64_t *sizep);
+extern ssize_t kappleVlcRead(void *opaque, unsigned char *buf, size_t len);
+extern int     kappleVlcSeek(void *opaque, uint64_t offset);
+extern void    kappleVlcClose(void *opaque);
 */
 import "C"
 
@@ -52,10 +52,10 @@ func newCallbackMedia(src Source) *callbackMedia {
 
 func (cm *callbackMedia) newMedia(inst *C.libvlc_instance_t) *C.libvlc_media_t {
 	return C.libvlc_media_new_callbacks(inst,
-		C.libvlc_media_open_cb(C.adamVlcOpen),
-		C.libvlc_media_read_cb(C.adamVlcRead),
-		C.libvlc_media_seek_cb(C.adamVlcSeek),
-		C.libvlc_media_close_cb(C.adamVlcClose),
+		C.libvlc_media_open_cb(C.kappleVlcOpen),
+		C.libvlc_media_read_cb(C.kappleVlcRead),
+		C.libvlc_media_seek_cb(C.kappleVlcSeek),
+		C.libvlc_media_close_cb(C.kappleVlcClose),
 		cm.opaque)
 }
 
@@ -70,8 +70,8 @@ func mediaFromOpaque(opaque unsafe.Pointer) *callbackMedia {
 	return cgo.Handle(*(*C.uintptr_t)(opaque)).Value().(*callbackMedia)
 }
 
-//export adamVlcOpen
-func adamVlcOpen(opaque unsafe.Pointer, datap *unsafe.Pointer, sizep *C.uint64_t) C.int {
+//export kappleVlcOpen
+func kappleVlcOpen(opaque unsafe.Pointer, datap *unsafe.Pointer, sizep *C.uint64_t) C.int {
 	cm := mediaFromOpaque(opaque)
 	*datap = opaque
 	if cm.seekTo(0) != 0 {
@@ -85,8 +85,8 @@ func adamVlcOpen(opaque unsafe.Pointer, datap *unsafe.Pointer, sizep *C.uint64_t
 	return 0
 }
 
-//export adamVlcRead
-func adamVlcRead(opaque unsafe.Pointer, buf *C.uchar, n C.size_t) C.ssize_t {
+//export kappleVlcRead
+func kappleVlcRead(opaque unsafe.Pointer, buf *C.uchar, n C.size_t) C.ssize_t {
 	if n == 0 {
 		return 0
 	}
@@ -111,8 +111,8 @@ func (cm *callbackMedia) read(p []byte) int {
 	}
 }
 
-//export adamVlcSeek
-func adamVlcSeek(opaque unsafe.Pointer, offset C.uint64_t) C.int {
+//export kappleVlcSeek
+func kappleVlcSeek(opaque unsafe.Pointer, offset C.uint64_t) C.int {
 	return C.int(mediaFromOpaque(opaque).seekTo(int64(offset)))
 }
 
@@ -125,5 +125,5 @@ func (cm *callbackMedia) seekTo(offset int64) int {
 	return 0
 }
 
-//export adamVlcClose
-func adamVlcClose(unsafe.Pointer) {}
+//export kappleVlcClose
+func kappleVlcClose(unsafe.Pointer) {}

@@ -13,8 +13,8 @@ export const STALE_DAYS = 14;
 
 // Live state. A rule that would touch one of these (or anything inside) is dropped.
 export const PROTECTED = [
-    'kapple-store.enc', 'adam-store.enc', 'electron-prefs.json', 'eq.json', 'mv-dec.key', 'hrtf.wav',
-    'kappleplay', 'adamplay', 'drm/files', 'engine-data', 'electron-session',
+    'kapple-store.enc', 'electron-prefs.json', 'eq.json', 'mv-dec.key', 'hrtf.wav',
+    'kappleplay', 'drm/files', 'engine-data', 'electron-session',
 ];
 
 // Written by the hybris/Android-wrapper era or by earlier app names; nothing reads them now.

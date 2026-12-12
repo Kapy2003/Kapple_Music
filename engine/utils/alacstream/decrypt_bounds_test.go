@@ -66,15 +66,13 @@ func TestDecryptFragmentRestoresMdatOnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
-		if err := frag.AddFullSample(mp4.FullSample{
+	for i := range 2 {
+		frag.AddFullSample(mp4.FullSample{
 			Sample: mp4.Sample{Dur: 1024, Size: 16},
 			Data:   bytes.Repeat([]byte{byte(0x10 + i)}, 16),
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})
 	}
-	if err := mp4.EncryptFragment(frag, key, iv, ipd); err != nil {
+	if _, err := mp4.EncryptFragment(frag, key, iv, ipd); err != nil {
 		t.Fatal(err)
 	}
 	var raw bytes.Buffer

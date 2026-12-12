@@ -750,6 +750,7 @@ let _prevSb           = null;
 let _engineCaps       = { lossless: false, atmos: false };
 let _streamingQuality  = 'lossless'; // 'high-quality' | 'lossless' | 'hi-res-lossless'
 let _downloadsQuality  = 'lossless'; // same options, applied to export requests
+let _atmosEnabled     = true;        // preferred when _engineCaps.atmos is true
 let _losslessWaitDone = false;  // true after waitForLossless has timed out once — skip future waits
 let _snapshotEventId  = -1;     // SSE meta.id of the last engine.snapshot — drm events older than this are stale replays
 
@@ -1283,7 +1284,7 @@ function _showQualityPopup(anchorEl) {
         const hiRes = sampleRate > 48000 || bitDepth > 16;
         const khz   = sampleRate ? `${(sampleRate / 1000).toFixed(sampleRate % 1000 ? 1 : 0)} kHz` : '';
         const bits  = bitDepth && bitDepth > 16 ? `${bitDepth}-bit ` : '';
-        title  = hiRes ? 'Lossless' : 'Lossless';
+        title  = hiRes ? 'Hi-Res Lossless' : 'Lossless';
         detail = `${bits}${khz} ALAC`.trim();
     }
 
@@ -4145,13 +4146,14 @@ async function _hoverPrewarmById(adamId, isVideo = false) {
     try {
         const sf = mk.storefrontId ?? 'us';
         const lossless = !isVideo && _engineCaps.lossless && _streamingQuality !== 'high-quality';
+        const atmos = !isVideo && _atmosEnabled && Boolean(_engineCaps.atmos);
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 assetId:    adamId,
                 storefront: sf,
-                capabilities: { lossless, hiRes: lossless && _streamingQuality === 'hi-res-lossless', atmos: false, video: isVideo },
+                capabilities: { lossless, hiRes: lossless && _streamingQuality === 'hi-res-lossless', atmos, video: isVideo },
                 ...(isVideo ? { mvMaxHeight: _mvMaxHeight } : {}),
                 token:          mk.developerToken ?? '',
                 mediaUserToken: getMUT(),
@@ -4240,13 +4242,14 @@ async function _prewarmNextAlac() {
 
     try {
         const sf = mk.storefrontId ?? 'us';
+        const atmos = _atmosEnabled && Boolean(_engineCaps.atmos);
         const sessResp = await fetch(`${ENGINE}/api/v1/playback`, {
             method:  'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 assetId:    nextAdamId,
                 storefront: sf,
-                capabilities: { lossless: true, hiRes: _streamingQuality === 'hi-res-lossless', atmos: false, video: false },
+                capabilities: { lossless: true, hiRes: _streamingQuality === 'hi-res-lossless', atmos, video: false },
                 token:          mk.developerToken ?? '',
                 mediaUserToken: getMUT(),
             }),
@@ -4524,7 +4527,7 @@ async function _resolveSession(item, adamId, sf, mk) {
             capabilities: {
                 lossless: losslessWanted,
                 hiRes:    losslessWanted && _streamingQuality === 'hi-res-lossless',
-                atmos:    false,
+                atmos:    !isVideo && _atmosEnabled && Boolean(_engineCaps.atmos),
                 video:    isVideo,
             },
             mvMaxHeight:    _mvMaxHeight,
@@ -4984,7 +4987,7 @@ async function _triggerDirectPlay(adamId, mk) {
             body: JSON.stringify({
                 assetId:    adamId,
                 storefront: sf,
-                capabilities: { lossless: losslessWanted, hiRes: losslessWanted && _streamingQuality === 'hi-res-lossless', atmos: false, video: false },
+                capabilities: { lossless: losslessWanted, hiRes: losslessWanted && _streamingQuality === 'hi-res-lossless', atmos: _atmosEnabled && Boolean(_engineCaps.atmos), video: false },
                 mvMaxHeight: _mvMaxHeight,
                 token:          mk.developerToken ?? '',
                 mediaUserToken: getMUT(),
@@ -6098,6 +6101,105 @@ function _kappleToast(text) {
     }, 1600);
 }
 
+function _showUpdateToast(text, actionLabel, onAction, secondaryLabel, onSecondary) {
+    let el = document.getElementById('kapple-update-toast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'kapple-update-toast';
+        el.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(10px);' +
+            'z-index:99999;padding:8px 16px;border-radius:20px;background:rgba(30,30,32,0.95);' +
+            'border:0.5px solid rgba(255,255,255,0.18);color:#fff;font-size:13px;font-weight:500;' +
+            'font-family:-apple-system,SF Pro Text,system-ui,sans-serif;opacity:0;pointer-events:none;' +
+            'box-shadow:0 8px 30px rgba(0,0,0,0.6);backdrop-filter:blur(24px) saturate(1.8);' +
+            '-webkit-backdrop-filter:blur(24px) saturate(1.8);transition:opacity 0.25s,transform 0.25s;' +
+            'display:flex;align-items:center;gap:10px;';
+        document.body.appendChild(el);
+    }
+    const hideToast = () => {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        el.style.transform = 'translateX(-50%) translateY(10px)';
+    };
+    el.innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = text;
+    el.appendChild(span);
+
+    if (actionLabel && onAction) {
+        const btn = document.createElement('button');
+        btn.textContent = actionLabel;
+        btn.style.cssText = 'background:#fa2d48;color:#fff;border:none;border-radius:12px;padding:4px 10px;' +
+            'font-size:12px;font-weight:600;cursor:pointer;';
+        btn.onclick = () => {
+            btn.disabled = true;
+            onAction(btn, hideToast);
+        };
+        el.appendChild(btn);
+    }
+
+    if (secondaryLabel) {
+        const noBtn = document.createElement('button');
+        noBtn.textContent = secondaryLabel;
+        noBtn.style.cssText = 'background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);border:none;' +
+            'border-radius:12px;padding:4px 10px;font-size:12px;font-weight:500;cursor:pointer;';
+        noBtn.onclick = () => { hideToast(); onSecondary?.(); };
+        el.appendChild(noBtn);
+    } else {
+        const closeBtn = document.createElement('span');
+        closeBtn.textContent = '✕';
+        closeBtn.style.cssText = 'cursor:pointer;opacity:0.6;font-size:12px;margin-left:4px;';
+        closeBtn.onclick = () => { hideToast(); onSecondary?.(); };
+        el.appendChild(closeBtn);
+    }
+
+    requestAnimationFrame(() => {
+        el.style.opacity = '1';
+        el.style.pointerEvents = 'auto';
+        el.style.transform = 'translateX(-50%) translateY(0)';
+    });
+}
+
+let _dismissedUpdateVer = null;
+let _toastActive = false;
+window.kappleBridge?.onUpdateAvailable?.((info) => {
+    if (!info?.hasUpdate) return;
+    const ver = info.latestVersion || '';
+    if (info.ready) {
+        _toastActive = false;
+        _showUpdateToast(`v${ver} ready to install`, 'Restart', () => {
+            window.kappleBridge?.updaterApply?.();
+        }, 'Later', () => { _dismissedUpdateVer = ver; });
+        return;
+    }
+    if (_dismissedUpdateVer === ver) return;
+    const directOpen = info.isDev || !info.assetUrl;
+    _showUpdateToast(`Update v${ver} available`, 'Update', (btn) => {
+        if (directOpen) {
+            btn.textContent = 'Opening…';
+            window.kappleBridge?.updaterApply?.();
+            return;
+        }
+        _toastActive = true;
+        btn.textContent = 'Starting…';
+        window.kappleBridge?.updaterDownload?.();
+    }, 'Not now', () => { _toastActive = false; _dismissedUpdateVer = ver; });
+});
+window.kappleBridge?.onUpdateStatus?.((st) => {
+    if (!_toastActive) return;
+    if (st?.status === 'downloading') {
+        _showUpdateToast(`Downloading v${st.version || ''} (${st.percent || 0}%)…`, null, null, null, () => {
+            _toastActive = false;
+            _dismissedUpdateVer = st.version || _dismissedUpdateVer;
+        });
+    } else if (st?.status === 'error') {
+        _showUpdateToast('Update failed', 'Retry', (btn) => {
+            _toastActive = true;
+            btn.textContent = 'Retrying…';
+            window.kappleBridge?.updaterDownload?.();
+        }, 'Dismiss', () => { _toastActive = false; });
+    }
+});
+
 // ── Love / Favorite (bidirectional with MPRIS rating) ─────────────────────────
 let _lovedState     = {};   // assetId → boolean (our optimistic love state)
 let _reemitMpris    = null; // set by sendMprisMetadata; refreshes MPRIS rating
@@ -6488,6 +6590,7 @@ async function setup() {
         // lossless-enabled=false overrides streaming-quality → force AAC regardless.
         if (p['lossless-enabled'] === false) _streamingQuality = 'high-quality';
         if (p['downloads-quality']) _downloadsQuality  = p['downloads-quality'];
+        if (p['atmos-enabled'] !== undefined) _atmosEnabled = (p['atmos-enabled'] === true || p['atmos-enabled'] === 'true');
         window._kappleLossless = _engineCaps.lossless && _streamingQuality !== 'high-quality';
 
         const body = {};
@@ -8118,10 +8221,10 @@ async function setup() {
                 const cur2 = _sessionContainers[ci];
                 const intraIdx = cur2 ? cur2.items.indexOf(newNext) : -1;
                 if (intraIdx >= 0 && intraIdx !== _sessionItemIdx + 1) {
-                    console.log('[kapple] track-click: non-linear same-playlist jump to ci=', ci, 'ii=', intraIdx);
+                    console.log('[Kapple Music] track-click: non-linear same-playlist jump to ci=', ci, 'ii=', intraIdx);
                     _kappleGoto(ci, intraIdx).catch(() => {});
                 } else {
-                    console.log('[kapple] track-click: inserted at next, calling _kappleNext');
+                    console.log('[Kapple Music] track-click: inserted at next, calling _kappleNext');
                     _kappleNext(true).catch(() => {});
                 }
             }
@@ -9036,7 +9139,14 @@ window.kappleGetQueueInfo = function () {
             lbl.appendChild(s);
         }
         r.appendChild(lbl);
-        r.appendChild(val);
+        if (typeof val === 'string') {
+            const valEl = document.createElement('div');
+            valEl.style.cssText = FF + 'font-size:13px;color:rgba(255,255,255,0.6);';
+            valEl.textContent = val;
+            r.appendChild(valEl);
+        } else if (val) {
+            r.appendChild(val);
+        }
         return r;
     }
 
@@ -9237,4 +9347,2980 @@ window.kappleGetQueueInfo = function () {
                 outline:2px solid var(--kapple-settings-accent) !important;
                 outline-offset:2px;
             }
-... [truncated for diff preview]
+            #kapple-settings-dialog :where(input[type="range"],input[type="checkbox"],input[type="radio"]) {
+                accent-color:var(--kapple-settings-accent) !important;
+            }
+            #kapple-settings-close {
+                position:sticky; top:18px; float:right; z-index:10;
+                margin-left:auto; flex-shrink:0;
+            }
+            #kapple-settings-dialog::backdrop {
+                background:rgba(0,0,0,0.35);
+                backdrop-filter:blur(20px) saturate(1.4);
+                -webkit-backdrop-filter:blur(20px) saturate(1.4);
+            }
+            #kapple-settings-dialog::-webkit-scrollbar { width:4px; }
+            #kapple-settings-dialog::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.18);border-radius:2px; }
+            @keyframes _kapple-pop-in  { from{opacity:0;transform:scale(0.94) translateY(10px)} to{opacity:1;transform:scale(1) translateY(0)} }
+            @keyframes _kapple-pop-out { from{opacity:1;transform:scale(1) translateY(0)}       to{opacity:0;transform:scale(0.96) translateY(5px)} }
+            @keyframes _kapple-bd-in   { from{opacity:0} to{opacity:1} }
+            @keyframes _kapple-bd-out  { from{opacity:1} to{opacity:0} }
+            @keyframes _kapple-spin    { to{transform:rotate(360deg)} }
+            ._kapple-spinner { display:inline-block;width:10px;height:10px;border:1.5px solid rgba(255,255,255,0.18);border-top-color:rgba(255,255,255,0.6);border-radius:50%;animation:_kapple-spin .7s linear infinite;flex-shrink:0; }
+            #kapple-settings-dialog.kapple-opening { animation:_kapple-pop-in  .32s cubic-bezier(.34,1.4,.64,1) forwards; }
+            #kapple-settings-dialog.kapple-closing { animation:_kapple-pop-out .2s  cubic-bezier(.32,0,.67,0) forwards; }
+            #kapple-settings-dialog.kapple-opening::backdrop { animation:_kapple-bd-in  .28s ease forwards; }
+            #kapple-settings-dialog.kapple-closing::backdrop { animation:_kapple-bd-out .18s ease-in forwards; }
+        `;
+        document.head.appendChild(st);
+        document.body.appendChild(dlg);
+        // Single capture-phase listener closes all dropdowns and handles backdrop click.
+        // Wired once here so dlDropdown/makeQualityDropdown don't each add their own.
+        dlg.addEventListener('click', e => {
+            document.querySelectorAll('.kapple-qdrop-menu').forEach(m => { m.style.display = 'none'; });
+            if (e.target === dlg) closeSettings();
+        }, true);
+        return dlg;
+    }
+
+    function closeSettings() {
+        _hotkeyCapture = null; // cancel any pending key-reassignment capture
+        const dlg = document.getElementById('kapple-settings-dialog');
+        if (!dlg?.open) return;
+        dlg.classList.replace('kapple-opening', 'kapple-closing') || dlg.classList.add('kapple-closing');
+        dlg.addEventListener('animationend', () => { dlg.classList.remove('kapple-closing'); dlg.close(); }, { once: true });
+    }
+
+    // ── Shared helpers lifted to IIFE level (used by section builders) ───────
+
+    function _kappleMiniBtn(onClick) {
+        const b = document.createElement('button');
+        b.innerHTML = _svgReset;
+        b.title = 'Reset to default';
+        b.style.cssText = FF + 'width:22px;height:22px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;' +
+            'background:rgba(255,255,255,0.06);border:0.5px solid rgba(255,255,255,0.12);border-radius:5px;' +
+            'color:rgba(255,255,255,0.35);cursor:pointer;transition:all 0.15s;';
+        b.onmouseenter = () => { b.style.background = 'rgba(255,255,255,0.12)'; b.style.color = 'rgba(255,255,255,0.7)'; };
+        b.onmouseleave = () => { b.style.background = 'rgba(255,255,255,0.06)'; b.style.color = 'rgba(255,255,255,0.35)'; };
+        b.onclick = onClick;
+        return b;
+    }
+
+    function _kappleIOSToggle(on, onChange) {
+        let _on = !!on;
+        const track = document.createElement('div');
+        track.style.cssText = 'position:relative;width:34px;height:20px;border-radius:10px;' +
+            'background:' + (_on ? '#fc3c44' : 'rgba(255,255,255,0.2)') + ';' +
+            'cursor:pointer;flex-shrink:0;transition:background 0.2s;box-sizing:border-box;';
+        const thumb = document.createElement('div');
+        thumb.style.cssText = 'position:absolute;top:2px;left:' + (_on ? '16px' : '2px') + ';' +
+            'width:16px;height:16px;border-radius:50%;background:#fff;' +
+            'box-shadow:0 1px 3px rgba(0,0,0,0.4);' +
+            'transition:left 0.22s cubic-bezier(0.34,1.4,0.64,1);';
+        track.appendChild(thumb);
+        track.addEventListener('click', () => {
+            _on = !_on;
+            track.style.background = _on ? '#fc3c44' : 'rgba(255,255,255,0.2)';
+            thumb.style.left = _on ? '16px' : '2px';
+            onChange(_on);
+        });
+        // Expose _cb shim so callers can read/set checked state.
+        track._cb = {
+            get checked() { return _on; },
+            set checked(v) {
+                _on = !!v;
+                track.style.background = _on ? '#fc3c44' : 'rgba(255,255,255,0.2)';
+                thumb.style.left = _on ? '16px' : '2px';
+            },
+        };
+        return track;
+    }
+
+    function _kappleMakeQualityDropdown(prefKey, prefs, qualityOpts, onChange) {
+        const saved = prefs[prefKey] ?? 'lossless';
+        let current = saved;
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position:relative;display:inline-block;';
+        const btn = document.createElement('div');
+        btn.className = 'kapple-qdrop-btn';
+        const btnLabel = document.createElement('span');
+        btnLabel.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        const chevron = document.createElement('span');
+        chevron.className = 'kapple-qdrop-chevron';
+        chevron.innerHTML = '&#9660;';
+        btn.append(btnLabel, chevron);
+        const menu = document.createElement('div');
+        menu.className = 'kapple-qdrop-menu';
+        menu.style.cssText += 'display:none;position:absolute;top:calc(100% + 4px);right:0;left:auto;z-index:10;';
+        function setOption(value, save) {
+            current = value;
+            const opt = qualityOpts.find(o => o.value === value);
+            btnLabel.textContent = opt ? opt.label : value;
+            const sv = String(value);
+            menu.querySelectorAll('.kapple-qdrop-item').forEach(el => {
+                el.classList.toggle('selected', el.dataset.value === sv);
+            });
+            if (save) {
+                window.kappleBridge?.setTweak(prefKey, value);
+                if (prefKey === 'streaming-quality') _streamingQuality = value;
+                onChange?.(value);
+            }
+        }
+        qualityOpts.forEach(({ value, label }) => {
+            const item = document.createElement('div');
+            item.className = 'kapple-qdrop-item';
+            item.dataset.value = value;
+            const accent = document.createElement('div');
+            accent.className = 'kapple-qdrop-accent';
+            const lbl = document.createElement('div');
+            lbl.className = 'kapple-qdrop-item-label';
+            lbl.textContent = label;
+            item.append(accent, lbl);
+            item.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                setOption(value, true);
+                menu.style.display = 'none';
+            });
+            menu.appendChild(item);
+        });
+        setOption(current, false);
+        wrap.append(btn, menu);
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const open = menu.style.display !== 'none';
+            document.querySelectorAll('.kapple-qdrop-menu').forEach(m => { m.style.display = 'none'; });
+            if (!open) {
+                menu.style.display = 'block';
+                const sel = menu.querySelector('.selected');
+                if (sel) sel.scrollIntoView({ block: 'nearest' });
+            }
+        });
+        return { wrap, setValue: v => setOption(v, false) };
+    }
+
+    function _kappleCssColorToHex(str) {
+        if (/^#[0-9a-fA-F]{6}$/.test(str)) return str;
+        const m = str.match(/hsla?\((\d+),\s*([\d.]+)%,\s*([\d.]+)%/);
+        if (!m) return '#336699';
+        const h=+m[1]/360, s=+m[2]/100, l=+m[3]/100, a=s*Math.min(l,1-l);
+        const f=n=>{const k=(n+h*12)%12;return l-a*Math.max(-1,Math.min(k-3,9-k,1));};
+        return '#'+[f(0),f(8),f(4)].map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('');
+    }
+
+    // Windows blur theme: a per-window host-backdrop Gaussian, with every control persisted by the main process.
+    function _kappleRenderAcrylicControls(container, info) {
+        container.innerHTML = '';
+        const THEME_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
+        const cur = { ...info };
+        const send = patch => { Object.assign(cur, patch); window.kappleBridge.setAcrylic(patch); };
+        const selectCss = FF + 'min-width:150px;padding:5px 8px;border-radius:6px;border:0.5px solid rgba(255,255,255,0.2);' +
+            'background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.88);font-size:13px;outline:none;color-scheme:dark;';
+        function select(labels, keys, value, onChange) {
+            const el = document.createElement('select');
+            el.style.cssText = selectCss;
+            keys.forEach(k => { const o = document.createElement('option'); o.value = k; o.textContent = labels[k]; el.appendChild(o); });
+            el.value = value;
+            el.onchange = () => onChange(el.value);
+            return el;
+        }
+        function slider(value, onChange, { min = 0, max = 1, step = 0.01, format = v => Number(v).toFixed(2) } = {}) {
+            const val = document.createElement('span');
+            val.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:52px;text-align:right;';
+            const sl = document.createElement('input');
+            sl.type = 'range'; sl.min = min; sl.max = max; sl.step = step;
+            sl.style.cssText = 'width:150px;accent-color:#fc3c44;margin:0 10px;';
+            const show = v => { sl.value = v; val.textContent = format(+v); };
+            sl.oninput = () => { val.textContent = format(+sl.value); onChange(+sl.value); };
+            show(value);
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display:flex;align-items:center;';
+            wrap.appendChild(sl); wrap.appendChild(val);
+            wrap.set = show;
+            return wrap;
+        }
+        const themeSel = select(THEME_LABELS, Object.keys(THEME_LABELS), cur.theme, v => send({ theme: v }));
+        const color = document.createElement('input');
+        color.type = 'color'; color.value = cur.tintColor;
+        color.style.cssText = 'width:44px;height:26px;padding:0;border:0.5px solid rgba(255,255,255,0.2);border-radius:6px;background:none;cursor:pointer;';
+        color.oninput = () => send({ tintColor: color.value });
+        const blurSl = slider(cur.blurRadius, v => send({ blurRadius: v }), {
+            format: v => `${(30 * Math.pow(v, 1.25)).toFixed(1)} px`,
+        });
+        const saturationSl = slider(cur.saturation, v => send({ saturation: v }), { max: 2, step: 0.05, format: v => `${v.toFixed(2)}×` });
+        const noiseSl = slider(cur.noise, v => send({ noise: v }), { max: 0.1, step: 0.002, format: v => `${(v * 100).toFixed(1)}%` });
+        const tintSl = slider(cur.tintOpacity, v => send({ tintOpacity: v }));
+        const lumSl = slider(cur.lumOpacity, v => send({ lumOpacity: v }));
+        container.appendChild(makeRow('Blur radius', blurSl, 'Gaussian radius follows a gentle curve; zero leaves the backdrop clear', false));
+        container.appendChild(makeRow('Saturation', saturationSl, 'Color intensity of the blurred host backdrop', false));
+        container.appendChild(makeRow('Noise', noiseSl, 'Fine grain on the glass; fades with the blur', false));
+        container.appendChild(makeRow('Theme', themeSel, 'Light or dark luminosity tint; System follows Windows', false));
+        container.appendChild(makeRow('Tint color', color, null, false));
+        container.appendChild(makeRow('Tint opacity', tintSl, 'Colour laid over the material', false));
+        container.appendChild(makeRow('Luminosity opacity', lumSl, 'Theme-coloured layer under the tint; 1 hides the material', false));
+        const reset = makeBtn('Reset');
+        reset.style.cssText += 'margin:10px 0;display:block;';
+        reset.onclick = async () => {
+            const d = await window.kappleBridge.setAcrylic({ ...info.defaults });
+            if (!d) return;
+            Object.assign(cur, d);
+            themeSel.value = d.theme; color.value = d.tintColor;
+            blurSl.set(d.blurRadius); saturationSl.set(d.saturation); noiseSl.set(d.noise);
+            tintSl.set(d.tintOpacity); lumSl.set(d.lumOpacity);
+        };
+        container.appendChild(reset);
+    }
+
+    function _kappleRenderPaletteEditor(container, thInfo, st) {
+        container.innerHTML = '';
+        const pal = st.curPalette || thInfo.defaultPalette || {};
+        const paletteKeys = [
+            { key: 'bgColor', label: 'Background' },
+            { key: 'accent', label: 'Accent' },
+            { key: 'navBg', label: 'Sidebar' },
+            { key: 'navBorder', label: 'Border' },
+            { key: 'accentActive', label: 'Active' },
+        ];
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid;grid-template-columns:repeat(5,1fr);gap:8px;padding:12px 0;border-bottom:0.5px solid rgba(255,255,255,0.07);';
+        paletteKeys.forEach(({ key, label }) => {
+            const cell = document.createElement('div');
+            cell.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;gap:4px;';
+            const swatchWrap = document.createElement('div');
+            swatchWrap.style.cssText = `height:30px;border-radius:6px;background:${pal[key]||'#333'};border:1px solid rgba(255,255,255,0.1);position:relative;overflow:hidden;cursor:pointer;`;
+            const picker = document.createElement('input');
+            picker.type = 'color';
+            picker.value = _kappleCssColorToHex(pal[key] || '#336699');
+            picker.style.cssText = 'position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;';
+            picker.oninput = () => {
+                pal[key] = picker.value;
+                swatchWrap.style.background = picker.value;
+                st.curPalette = { ...pal };
+                window.kappleBridge.setThemePalette(key, picker.value);
+            };
+            swatchWrap.appendChild(picker);
+            const lbl = document.createElement('div');
+            lbl.style.cssText = FF+'font-size:10px;color:rgba(255,255,255,0.4);text-align:center;';
+            lbl.textContent = label;
+            cell.appendChild(swatchWrap);
+            cell.appendChild(lbl);
+            grid.appendChild(cell);
+        });
+        container.appendChild(grid);
+        const resetBtn = makeBtn('Reset to Apple Music');
+        resetBtn.style.cssText += 'margin:10px 0;display:block;';
+        resetBtn.onclick = async () => {
+            const newPal = await window.kappleBridge.resetThemePalette();
+            if (newPal) { st.curPalette = newPal; _kappleRenderPaletteEditor(container, thInfo, st); }
+        };
+        container.appendChild(resetBtn);
+        const presH = document.createElement('div');
+        presH.style.cssText = FF+'font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.4);margin:12px 0 6px;';
+        presH.textContent = 'Presets';
+        container.appendChild(presH);
+        const presetList = document.createElement('div');
+        presetList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;min-height:24px;margin-bottom:10px;';
+        function renderPresets() {
+            presetList.innerHTML = '';
+            if (!st.thPresets.length) {
+                const none = document.createElement('span');
+                none.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.25);';
+                none.textContent = 'No saved presets';
+                presetList.appendChild(none);
+                return;
+            }
+            st.thPresets.forEach(({ name, builtin }) => {
+                const chip = document.createElement('div');
+                chip.style.cssText = `display:flex;align-items:center;gap:4px;background:${builtin?'rgba(252,60,68,0.18)':'rgba(255,255,255,0.1)'};border-radius:20px;padding:3px 8px 3px 12px;cursor:default;${builtin?'border:1px solid rgba(252,60,68,0.35);':''}`;
+                const cl = document.createElement('span');
+                cl.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.8);cursor:pointer;';
+                cl.textContent = name;
+                cl.onclick = () => {
+                    const pr = st.thPresets.find(x => x.name === name);
+                    if (pr) { st.curPalette = pr.palette; window.kappleBridge.applyThemePreset(name); _kappleRenderPaletteEditor(container, thInfo, st); }
+                };
+                chip.appendChild(cl);
+                if (!builtin) {
+                    const del = document.createElement('button');
+                    del.innerHTML = _svgClose;
+                    del.style.cssText = 'border:none;background:transparent;color:rgba(255,255,255,0.35);cursor:pointer;padding:0 0 0 4px;display:inline-flex;align-items:center;';
+                    del.onclick = () => {
+                        st.thPresets = st.thPresets.filter(x => x.name !== name);
+                        window.kappleBridge.deleteThemePreset(name);
+                        renderPresets();
+                    };
+                    chip.appendChild(del);
+                }
+                presetList.appendChild(chip);
+            });
+        }
+        renderPresets();
+        container.appendChild(presetList);
+        const actRow = document.createElement('div');
+        actRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;padding-bottom:12px;align-items:center;';
+        const saveNameInput = document.createElement('input');
+        saveNameInput.type = 'text';
+        saveNameInput.placeholder = 'Preset name…';
+        saveNameInput.style.cssText = FF + 'display:none;padding:4px 8px;border-radius:6px;border:none;font-size:12px;background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);width:110px;';
+        const saveBtn = makeBtn('Save preset');
+        saveBtn.onclick = () => {
+            const showing = saveNameInput.style.display !== 'none';
+            saveNameInput.style.display = showing ? 'none' : 'inline-block';
+            if (!showing) { saveNameInput.value = ''; saveNameInput.focus(); }
+        };
+        const saveConfirmBtn = makeBtn('✓');
+        saveConfirmBtn.title = 'Confirm save';
+        saveConfirmBtn.style.cssText += 'display:none;padding:4px 9px;';
+        const doSave = async () => {
+            const name = saveNameInput.value.trim();
+            if (!name) return;
+            const newPresets = await window.kappleBridge.saveThemePreset(name);
+            if (newPresets) {
+                const builtins = st.thPresets.filter(x => x.builtin);
+                st.thPresets = [...builtins, ...newPresets];
+                renderPresets();
+            }
+            saveNameInput.style.display = 'none';
+            saveConfirmBtn.style.display = 'none';
+            saveBtn.textContent = 'Save preset';
+        };
+        saveConfirmBtn.onclick = doSave;
+        saveNameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSave(); if (e.key === 'Escape') { saveNameInput.style.display = 'none'; saveConfirmBtn.style.display = 'none'; } });
+        saveNameInput.addEventListener('input', () => {
+            saveConfirmBtn.style.display = saveNameInput.value.trim() ? 'inline-block' : 'none';
+        });
+        const exportBtn = makeBtn('Export');
+        exportBtn.onclick = async () => {
+            const name = prompt('Preset name to export (leave blank for current palette):') || 'current';
+            await window.kappleBridge.exportThemePreset(name);
+        };
+        const importBtn = makeBtn('Import');
+        importBtn.onclick = async () => {
+            const preset = await window.kappleBridge.importThemePreset();
+            if (preset) {
+                st.thPresets = st.thPresets.filter(x => x.name !== preset.name);
+                st.thPresets.push(preset);
+                renderPresets();
+            }
+        };
+        actRow.appendChild(saveBtn); actRow.appendChild(saveNameInput); actRow.appendChild(saveConfirmBtn); actRow.appendChild(exportBtn); actRow.appendChild(importBtn);
+        container.appendChild(actRow);
+    }
+
+    const _DL_KNOWN_VARS = new Set([
+        'title','song','artist','album_artist','album','track_number','track',
+        'disc_number','disc','year','genre','codec','ext','quality','tag',
+        'release_date','releasedate','isrc','id','song_id','url_artist','urlartist',
+    ]);
+    const _DL_EX = {
+        album_artist: 'Artist Name', artist: 'Artist Name', album: 'Album Title',
+        year: '2024', codec: 'alac', quality: 'Lossless', url_artist: 'artist-name',
+        'track_number:02d': '01', track_number: '1', disc_number: '1',
+        title: 'Song Title', tag: '[E]', ext: 'm4a',
+        id: '1234567890', isrc: 'USRC12345678', release_date: '2024-01-15',
+    };
+
+    function _dlSubhead(text) {
+        const h = document.createElement('div');
+        h.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;color:rgba(255,255,255,0.35);padding:14px 0 4px;text-transform:uppercase;';
+        h.textContent = text;
+        return h;
+    }
+
+    function _dlDropdown(options, savedValue, onSave) {
+        let current = savedValue;
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position:relative;display:inline-block;min-width:180px;';
+        const btn = document.createElement('div');
+        btn.className = 'kapple-qdrop-btn';
+        btn.style.cssText += 'font-size:12px;';
+        const btnLabel = document.createElement('span');
+        btnLabel.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        const chevron = document.createElement('span');
+        chevron.className = 'kapple-qdrop-chevron';
+        chevron.innerHTML = '&#9660;';
+        btn.append(btnLabel, chevron);
+        const menu = document.createElement('div');
+        menu.className = 'kapple-qdrop-menu';
+        menu.style.cssText += 'display:none;position:absolute;top:calc(100% + 4px);right:0;left:auto;z-index:20;min-width:100%;';
+        function setOpt(v, save) {
+            current = v;
+            const opt = options.find(o => o.value === v);
+            btnLabel.textContent = opt ? opt.label : v;
+            const sv = String(v);
+            menu.querySelectorAll('.kapple-qdrop-item').forEach(el =>
+                el.classList.toggle('selected', el.dataset.value === sv));
+            if (save) onSave(v);
+        }
+        options.forEach(({ value, label }) => {
+            const item = document.createElement('div');
+            item.className = 'kapple-qdrop-item';
+            item.dataset.value = value;
+            const accent = document.createElement('div'); accent.className = 'kapple-qdrop-accent';
+            const lbl = document.createElement('div'); lbl.className = 'kapple-qdrop-item-label';
+            lbl.textContent = label;
+            item.append(accent, lbl);
+            item.addEventListener('mousedown', e => { e.preventDefault(); setOpt(value, true); menu.style.display = 'none'; });
+            menu.appendChild(item);
+        });
+        setOpt(current, false);
+        wrap.append(btn, menu);
+        btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const open = menu.style.display !== 'none';
+            document.querySelectorAll('.kapple-qdrop-menu').forEach(m => { m.style.display = 'none'; });
+            if (!open) { menu.style.display = 'block'; menu.querySelector('.selected')?.scrollIntoView({ block: 'nearest' }); }
+        });
+        return { wrap, getValue: () => current, setValue: v => setOpt(v, false) };
+    }
+
+    const _dlValidateTemplate = tmpl => {
+        const matches = tmpl.match(/\{([^}:]+)(?::[^}]+)?\}/g) || [];
+        const unknown = matches
+            .map(m => m.match(/\{([^}:]+)/)[1].toLowerCase())
+            .filter(n => !_DL_KNOWN_VARS.has(n));
+        return unknown.length ? `Unknown variables: ${unknown.map(n => '{'+n+'}').join(', ')}` : '';
+    };
+
+    const _dlRenderTemplate = val =>
+        (val || '').replace(/\{([^}:]+)(?::[^}]+)?\}/g, (_, k) => _DL_EX[k] || _DL_EX[k.toLowerCase()] || `{${k}}`);
+
+    function _kappleMakeTemplateRow(label, presets, savedValue, prefKey, suffix, prefs, updatePreview) {
+        const isCustom = !presets.some(p => p.value === savedValue);
+        const rowWrap = document.createElement('div');
+        rowWrap.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
+        const topRow = document.createElement('div');
+        topRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+        const customLbl = document.createElement('span');
+        customLbl.style.cssText = FF + 'display:inline-flex;align-items:center;gap:6px;color:rgba(255,255,255,0.4);font-size:11px;flex-shrink:0;';
+        const _customToggleEl = _kappleIOSToggle(isCustom, () => syncMode && syncMode());
+        const customCb = _customToggleEl._cb;
+        customLbl.append(_customToggleEl, document.createTextNode('Custom'));
+        const resetBtn = document.createElement('button');
+        resetBtn.textContent = 'Reset';
+        resetBtn.title = 'Restore default';
+        resetBtn.style.cssText = FF + 'padding:2px 8px;background:rgba(255,255,255,0.06);border:0.5px solid rgba(255,255,255,0.12);border-radius:5px;color:rgba(255,255,255,0.38);font-size:10.5px;cursor:pointer;flex-shrink:0;transition:all 0.15s;';
+        resetBtn.onmouseenter = () => { resetBtn.style.background = 'rgba(255,255,255,0.12)'; resetBtn.style.color = 'rgba(255,255,255,0.7)'; };
+        resetBtn.onmouseleave = () => { resetBtn.style.background = 'rgba(255,255,255,0.06)'; resetBtn.style.color = 'rgba(255,255,255,0.38)'; };
+        const { wrap: ddWrap, getValue, setValue } = _dlDropdown(presets, isCustom ? presets[0].value : savedValue, v => {
+            window.kappleBridge?.setTweak(prefKey, v);
+            exampleEl.textContent = _dlRenderTemplate(v) + (suffix || '');
+            updatePreview();
+        });
+        const exampleEl = document.createElement('div');
+        exampleEl.style.cssText = FF + 'font-size:10.5px;color:rgba(255,255,255,0.32);font-family:ui-monospace,monospace;padding:1px 0;min-height:14px;';
+        const customWrap = document.createElement('div');
+        customWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+        const customInp = document.createElement('input');
+        customInp.type = 'text';
+        customInp.value = isCustom ? savedValue : (getValue() || '');
+        customInp.placeholder = prefKey.includes('album') ? '{album_artist}/{year} - {album}' : '{track_number:02d} - {title}';
+        customInp.style.cssText = FF + 'width:100%;padding:5px 10px;border-radius:7px;background:rgba(255,255,255,0.08);border:0.5px solid rgba(255,255,255,0.15);color:rgba(255,255,255,0.88);font-size:12px;box-sizing:border-box;outline:none;transition:border-color 0.15s;';
+        customInp.onfocus = () => { customInp.style.borderColor = 'rgba(252,60,68,0.45)'; };
+        customInp.onblur = () => {
+            const err = _dlValidateTemplate(customInp.value);
+            customInp.style.borderColor = err ? 'rgba(255,69,58,0.5)' : customInp.value ? 'rgba(48,209,88,0.4)' : 'rgba(255,255,255,0.15)';
+        };
+        const validMsg = document.createElement('div');
+        validMsg.style.cssText = FF + 'font-size:10.5px;min-height:14px;';
+        const applyCustom = val => {
+            const err = _dlValidateTemplate(val);
+            if (err) {
+                validMsg.style.color = '#ff453a';
+                validMsg.textContent = '⚠ ' + err;
+                customInp.style.borderColor = 'rgba(255,69,58,0.5)';
+                exampleEl.textContent = '';
+            } else {
+                validMsg.style.color = '#30d158';
+                validMsg.textContent = val ? '✓ Valid' : '';
+                customInp.style.borderColor = val ? 'rgba(48,209,88,0.4)' : 'rgba(255,255,255,0.15)';
+                window.kappleBridge?.setTweak(prefKey, val);
+                exampleEl.textContent = val ? (_dlRenderTemplate(val) + (suffix || '')) : '';
+                updatePreview();
+            }
+        };
+        customInp.oninput = () => applyCustom(customInp.value);
+        customWrap.append(customInp, validMsg);
+        const syncMode = () => {
+            const custom = customCb.checked;
+            ddWrap.style.display = custom ? 'none' : 'inline-block';
+            customWrap.style.display = custom ? 'block' : 'none';
+            resetBtn.style.display = (custom || getValue() === presets[0].value) ? 'none' : 'inline-block';
+            if (custom) {
+                customInp.value = getValue();
+                applyCustom(customInp.value);
+            } else {
+                window.kappleBridge?.setTweak(prefKey, getValue());
+                exampleEl.textContent = _dlRenderTemplate(getValue()) + (suffix || '');
+                updatePreview();
+            }
+        };
+        resetBtn.onclick = () => {
+            customCb.checked = false;
+            setValue(presets[0].value);
+            window.kappleBridge?.setTweak(prefKey, presets[0].value);
+            exampleEl.textContent = _dlRenderTemplate(presets[0].value) + (suffix || '');
+            updatePreview();
+            syncMode();
+        };
+        syncMode();
+        topRow.append(ddWrap, customLbl, resetBtn);
+        rowWrap.append(topRow, customWrap, exampleEl);
+        return rowWrap;
+    }
+
+    // ── Section builders ────────────────────────────────────────────────────
+
+    function _buildEngineStatusSection(drm) {
+        const { wrap, body: stBody } = makeSection('Engine Status');
+        function spinner() {
+            const s = document.createElement('span');
+            s.className = '_kapple-spinner';
+            return s;
+        }
+        function renderStatusRows(d) {
+            const st = d?.state ?? {};
+            const proc = st.process ?? (d ? 'unknown' : 'offline');
+            const procOk = proc === 'running';
+            const procLoading = proc === 'starting' || !d;
+            const fp = st.fairplay ?? (d ? 'unknown' : 'waiting');
+            const fpOk = fp === 'ready';
+            const fpLoading = fp === 'unknown' && procLoading;
+            const cbcs = d?.capabilities?.cbcs === true;
+            const sessOk = cbcs || fpOk;
+            const sessLoading = !sessOk && procLoading;
+
+            const fpStatusOk = fpOk ? true : (fp === 'unknown' && procOk ? 'idle' : false);
+            const fpText = fpOk ? 'ready' : (fp === 'unknown' && procOk ? 'not activated' : fp);
+            const sessStatusOk = sessOk ? true : (procOk ? 'idle' : false);
+            const sessText = cbcs ? 'active (cbcs)' : fpOk ? 'valid' : (d ? (procOk ? 'not activated' : 'none') : 'waiting');
+
+            const backend = d?.backend?.selected
+                ? d.backend.selected[0].toUpperCase() + d.backend.selected.slice(1)
+                : (d ? 'Local Engine' : 'Offline / Starting…');
+            return [
+                { label: 'DRM process', ok: procOk, loading: procLoading, text: proc },
+                { label: 'FairPlay',    ok: fpStatusOk, loading: fpLoading, text: fpText },
+                { label: 'Session',     ok: sessStatusOk, loading: sessLoading, text: sessText,
+                  subtitle: 'Authentication lease with Apple servers' },
+                { label: 'Backend',     text: backend, noDot: true },
+            ];
+        }
+        function applyStatusRow(v, { ok, loading, text, noDot }) {
+            v.innerHTML = '';
+            if (!noDot) v.appendChild(loading ? spinner() : dot(ok));
+            v.appendChild(document.createTextNode(text));
+        }
+        const valEls = [];
+        renderStatusRows(drm).forEach((row, i, arr) => {
+            const isLast = i === arr.length - 1;
+            const v = statusVal('', row.noDot ? undefined : row.ok);
+            applyStatusRow(v, row);
+            valEls.push({ el: v, noDot: !!row.noDot });
+            stBody.appendChild(makeRow(row.label, v, row.subtitle, isLast));
+        });
+        const refreshRow = document.createElement('div');
+        refreshRow.style.cssText = 'padding:10px 0;border-top:0.5px solid rgba(255,255,255,0.07);margin-top:2px;';
+        const refreshBtn = makeBtn('Refresh');
+        refreshBtn.onclick = () => openSettings();
+        refreshRow.appendChild(refreshBtn);
+        stBody.appendChild(refreshRow);
+        const isResolved = d => {
+            const st = d.state ?? {};
+            return (st.process === 'running') && (st.fairplay === 'ready') &&
+                   (st.session === 'valid' || d?.capabilities?.cbcs === true);
+        };
+        if (!isResolved(drm)) {
+            const poll = setInterval(async () => {
+                if (!wrap.isConnected) { clearInterval(poll); return; }
+                const d = await fetchDRM().catch(() => null);
+                if (!d) return;
+                renderStatusRows(d).forEach((row, i) => applyStatusRow(valEls[i].el, row));
+                if (accountSignedIn(d) !== accountSignedIn(drm)) { clearInterval(poll); openSettings(); return; }
+                if (isResolved(d)) clearInterval(poll);
+            }, 2000);
+        }
+        return wrap;
+    }
+
+    function _buildDisplaySection(prefs) {
+        const { wrap, body: dBody } = makeSection('Display');
+        const RST = FF+'border:none;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.45);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:6px;flex-shrink:0;';
+        function makeResetBtn(label, onClick) {
+            const b = document.createElement('button'); b.title = `Reset ${label}`; b.innerHTML = _svgReset; b.style.cssText = RST;
+            b.onmouseenter = () => b.style.color = 'rgba(255,255,255,0.8)';
+            b.onmouseleave = () => b.style.color = 'rgba(255,255,255,0.45)';
+            b.onclick = onClick; return b;
+        }
+        const blurVal = document.createElement('span');
+        blurVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:38px;text-align:right;';
+        blurVal.textContent = `${cleanBlur(prefs.glassBlur)}px`;
+        const blurSl = document.createElement('input');
+        blurSl.type = 'range'; blurSl.min = GLASS.blur.min; blurSl.max = GLASS.blur.max; blurSl.step = 4; blurSl.value = cleanBlur(prefs.glassBlur);
+        blurSl.style.cssText = 'flex:1;accent-color:#fc3c44;margin:0 10px;';
+        blurSl.oninput = () => { blurVal.textContent = `${blurSl.value}px`; window.kappleBridge.setGlassBlur(+blurSl.value); };
+        const blurR = document.createElement('div');
+        blurR.style.cssText = 'display:flex;align-items:center;flex:1;';
+        blurR.appendChild(blurSl); blurR.appendChild(blurVal);
+        blurR.appendChild(makeResetBtn('glass blur', () => { blurSl.value = GLASS.blur.def; blurVal.textContent = `${GLASS.blur.def}px`; window.kappleBridge.setGlassBlur(GLASS.blur.def); }));
+        dBody.appendChild(makeRow('Glass blur', blurR, 'Sidebar and UI element blur intensity', false));
+        const bgBlurVal = document.createElement('span');
+        bgBlurVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:38px;text-align:right;';
+        bgBlurVal.textContent = `${prefs.bgBlur ?? 18}px`;
+        const bgBlurSl = document.createElement('input');
+        bgBlurSl.type = 'range'; bgBlurSl.min = 0; bgBlurSl.max = 60; bgBlurSl.step = 2; bgBlurSl.value = prefs.bgBlur ?? 18;
+        bgBlurSl.style.cssText = 'flex:1;accent-color:#fc3c44;margin:0 10px;';
+        bgBlurSl.oninput = () => { bgBlurVal.textContent = `${bgBlurSl.value}px`; window.kappleBridge.setBgBlur(+bgBlurSl.value); };
+        const bgBlurR = document.createElement('div');
+        bgBlurR.style.cssText = 'display:flex;align-items:center;flex:1;';
+        bgBlurR.appendChild(bgBlurSl); bgBlurR.appendChild(bgBlurVal);
+        bgBlurR.appendChild(makeResetBtn('background blur', () => { bgBlurSl.value = 18; bgBlurVal.textContent = '18px'; window.kappleBridge.setBgBlur(18); }));
+        // Windows blurs with the acrylic window (Theme settings), not a wallpaper image.
+        if (window.kappleBridge.platform !== 'win32') dBody.appendChild(makeRow('Background blur', bgBlurR, 'Wallpaper blur (requires a wallpaper to be set)', false));
+        // Sidebar opacity edits a different stored value in each theme (engine/sidebar-glass.js): the accent
+        // theme's sidebar colour, or the blur theme's veil. The slider follows the theme, so its range, value,
+        // default and hint change with it; main.mjs applies the same rule when the value arrives.
+        const navOpVal = document.createElement('span');
+        navOpVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:38px;text-align:right;';
+        const navOpSl = document.createElement('input');
+        navOpSl.type = 'range'; navOpSl.step = 0.01;
+        navOpSl.style.cssText = 'flex:1;accent-color:#fc3c44;margin:0 10px;';
+        const navVals = { themeNavBgAlpha: prefs.themeNavBgAlpha, glassOpacity: prefs.glassOpacity };
+        let navMode = document.body.getAttribute('data-kapple-mode') || 'blur';
+        const navOpR = document.createElement('div');
+        navOpR.style.cssText = 'display:flex;align-items:center;flex:1;';
+        const navOpRow = makeRow('Sidebar opacity', navOpR, sidebarOpacityControl(navMode).hint, false);
+        const navOpHint = navOpRow.firstChild.children[1];
+        function showNavOpacity() {
+            const c = sidebarOpacityControl(navMode);
+            navOpSl.min = c.min; navOpSl.max = c.max;
+            const v = c.clean(navVals[c.pref]);
+            navOpSl.value = v;
+            navOpVal.textContent = Math.round(v * 100) + '%';
+            navOpHint.textContent = c.hint;
+        }
+        function setNavOpacity(v) {
+            const c = sidebarOpacityControl(navMode);
+            navVals[c.pref] = c.clean(v);
+            showNavOpacity();
+            window.kappleBridge.setNavOpacity(navVals[c.pref]);
+        }
+        navOpSl.oninput = () => setNavOpacity(navOpSl.value);
+        navOpR.appendChild(navOpSl); navOpR.appendChild(navOpVal);
+        navOpR.appendChild(makeResetBtn('sidebar opacity', () => setNavOpacity(sidebarOpacityControl(navMode).def)));
+        showNavOpacity();
+        // The Theme section announces a mode change; the resolved mode (which also depends on the desktop) comes from main.
+        const onThemeMode = (e) => {
+            if (!navOpSl.isConnected) { window.removeEventListener('kapple:theme-mode', onThemeMode); return; }
+            navMode = e.detail; showNavOpacity();
+        };
+        window.addEventListener('kapple:theme-mode', onThemeMode);
+        window.kappleBridge.getThemeInfo().then(info => { if (info?.themeMode) { navMode = info.themeMode; showNavOpacity(); } }).catch(() => {});
+        dBody.appendChild(navOpRow);
+        const zoomVal = document.createElement('span');
+        zoomVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:38px;text-align:right;';
+        zoomVal.textContent = `${Math.round((prefs.zoomFactor ?? 1) * 100)}%`;
+        const zoomSl = document.createElement('input');
+        zoomSl.type = 'range'; zoomSl.min = 75; zoomSl.max = 150; zoomSl.step = 25; zoomSl.value = Math.round((prefs.zoomFactor ?? 1) * 100);
+        zoomSl.style.cssText = 'flex:1;accent-color:#fc3c44;margin:0 10px;';
+        zoomSl.oninput = () => { zoomVal.textContent = `${zoomSl.value}%`; window.kappleBridge.setZoom(+zoomSl.value / 100); };
+        const zoomR = document.createElement('div');
+        zoomR.style.cssText = 'display:flex;align-items:center;flex:1;';
+        zoomR.appendChild(zoomSl); zoomR.appendChild(zoomVal);
+        zoomR.appendChild(makeResetBtn('zoom', () => { zoomSl.value = 100; zoomVal.textContent = '100%'; window.kappleBridge.setZoom(1); }));
+        dBody.appendChild(makeRow('Zoom', zoomR, null, false));
+        const motionToggle = _kappleIOSToggle(prefs.reduceMotion === true,
+            v => window.kappleBridge.setTweak('reduceMotion', v));
+        dBody.appendChild(makeRow('Reduce animations', motionToggle,
+            'Use still artwork and fewer transitions. Restart required.', false));
+        const toggle = _kappleIOSToggle(prefs.hideUpsell !== false,
+            v => window.kappleBridge.setTweak('hideUpsell', v));
+        dBody.appendChild(makeRow('Hide upsell banners', toggle, null, false));
+        const radioToggle = _kappleIOSToggle(!!prefs.hideRadio,
+            v => window.kappleBridge.setTweak('hideRadio', v));
+        dBody.appendChild(makeRow('Hide Radio', radioToggle, 'Remove Radio from the sidebar', true));
+        return wrap;
+    }
+
+    async function _buildThemeSection(prefs) {
+        const { wrap, body: thBody } = makeSection('Theme');
+        const thInfo = await window.kappleBridge.getThemeInfo().catch(() => ({ blurAvailable: true, themeMode: 'accent', themePalette: null, defaultPalette: null, themePresets: [], customCssPath: null }));
+        const blurAvail = !!thInfo.blurAvailable;
+        const st = {
+            curMode: thInfo.themeMode || (blurAvail ? 'blur' : 'accent'),
+            curPalette: thInfo.themePalette,
+            thPresets: thInfo.themePresets || [],
+        };
+        // Stamp the active mode onto body so CSS mode-isolation rules apply
+        // immediately — ensures blur ghost layers are hidden if we're in accent/custom.
+        document.body.setAttribute('data-kapple-mode', st.curMode);
+        function renderCustomCss(container) {
+            container.innerHTML = '';
+            const pathDiv = document.createElement('div');
+            pathDiv.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.5);padding:10px 0;word-break:break-all;min-height:32px;';
+            pathDiv.textContent = thInfo.customCssPath || 'No file selected';
+            container.appendChild(pathDiv);
+            const btnsRow = document.createElement('div');
+            btnsRow.style.cssText = 'display:flex;gap:6px;padding-bottom:10px;';
+            const browseBtn = makeBtn('Browse & Import CSS');
+            browseBtn.onclick = async () => {
+                const fp = await window.kappleBridge.importThemeCss();
+                if (fp) { pathDiv.textContent = fp; thInfo.customCssPath = fp; }
+            };
+            const clearBtn = makeBtn('Clear');
+            clearBtn.onclick = () => {
+                window.kappleBridge.setThemeMode('custom');
+                pathDiv.textContent = 'No file selected';
+                thInfo.customCssPath = null;
+            };
+            const hint = document.createElement('div');
+            hint.style.cssText = FF+'font-size:11px;color:rgba(255,255,255,0.28);padding-top:4px;';
+            hint.textContent = 'See kapple-music-custom.example.css in the project root for the template.';
+            btnsRow.appendChild(browseBtn); btnsRow.appendChild(clearBtn);
+            container.appendChild(btnsRow);
+            container.appendChild(hint);
+        }
+        const thContentArea = document.createElement('div');
+        function renderThemeContent(mode) {
+            thContentArea.innerHTML = '';
+            if (mode === 'blur' && thInfo.acrylic) {
+                _kappleRenderAcrylicControls(thContentArea, thInfo.acrylic);
+            } else if (mode === 'blur') {
+                const info = document.createElement('div');
+                info.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.4);padding:12px 0;';
+                info.textContent = 'Your wallpaper is blurred and shown behind the app. Adjust intensity with the Background blur slider above.';
+                thContentArea.appendChild(info);
+                        } else if (mode === 'accent') {
+                if (!st.curPalette) st.curPalette = thInfo.defaultPalette || {};
+                _kappleRenderPaletteEditor(thContentArea, thInfo, st);
+            } else {
+                renderCustomCss(thContentArea);
+            }
+        }
+        const modeRow = document.createElement('div');
+        modeRow.style.cssText = 'padding:12px 0;border-bottom:0.5px solid rgba(255,255,255,0.07);';
+        const modeSeg = document.createElement('div');
+        modeSeg.style.cssText = 'display:flex;background:rgba(255,255,255,0.06);border-radius:8px;padding:2px;gap:2px;';
+        const thModes = [
+            { label: 'Blur', value: 'blur', disabled: false, tip: '' },
+            { label: 'Accent', value: 'accent', disabled: false, tip: '' },
+            { label: 'Custom CSS', value: 'custom', disabled: false, tip: '' },
+        ];
+        thModes.forEach(({ label, value, disabled, tip }) => {
+            const btn = document.createElement('button');
+            btn.textContent = label;
+            btn.disabled = disabled;
+            if (tip) btn.title = tip;
+            const isActive = value === st.curMode;
+            btn.style.cssText = `flex:1;padding:5px 0;border:none;border-radius:6px;${FF}font-size:12px;` +
+                `cursor:${disabled?'not-allowed':'pointer'};transition:background .15s,color .15s;` +
+                (isActive ? 'background:rgba(255,255,255,0.18);color:rgba(255,255,255,0.88);font-weight:500;' : 'background:transparent;color:rgba(255,255,255,0.38);') +
+                (disabled ? 'opacity:0.3;' : '');
+            btn.onclick = () => {
+                if (disabled) return;
+                st.curMode = value;
+                modeSeg.querySelectorAll('button').forEach((b, i) => {
+                    const a = thModes[i].value === st.curMode;
+                    b.style.background = a ? 'rgba(255,255,255,0.18)' : 'transparent';
+                    b.style.color = a ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.38)';
+                    b.style.fontWeight = a ? '500' : '';
+                });
+                // Each mode is fully isolated: set data-kapple-mode first so the CSS isolation
+                // rules (ghost blur layers) fire immediately, then update the backend.
+                document.body.setAttribute('data-kapple-mode', value);
+                window.kappleBridge.setThemeMode(value);
+                window.dispatchEvent(new CustomEvent('kapple:theme-mode', { detail: value }));
+                renderThemeContent(value);
+            };
+            modeSeg.appendChild(btn);
+        });
+        modeRow.appendChild(modeSeg);
+        const artToggle = _kappleIOSToggle(prefs.artTheme !== false, v => {
+            window.kappleBridge.setTweak('artTheme', v);
+            window.dispatchEvent(new CustomEvent('kapple:art-theme', { detail: v }));
+        });
+        thBody.appendChild(makeRow('Album art theming', artToggle, 'Colour album and playlist pages with a palette from their artwork', false));
+        thBody.appendChild(modeRow);
+        thBody.appendChild(thContentArea);
+        renderThemeContent(st.curMode);
+        return wrap;
+    }
+
+    function _buildAudioSection(prefs, drmSignedIn, drmAvailable = true) {
+        const { wrap, body: aqBody } = makeSection('Audio Quality');
+
+        if (!document.getElementById('kapple-quality-dropdown-style')) {
+            const ds = document.createElement('style');
+            ds.id = 'kapple-quality-dropdown-style';
+            ds.textContent = `
+                .kapple-qdrop-btn {
+                    display:flex;align-items:center;justify-content:space-between;gap:8px;
+                    padding:6px 10px 6px 12px;
+                    background:rgba(255,255,255,0.10);
+                    border:0.5px solid rgba(255,255,255,0.18);
+                    border-radius:8px;cursor:pointer;
+                    font-family:-apple-system,SF Pro Text,system-ui,sans-serif;
+                    font-size:11px;color:rgba(255,255,255,0.88);
+                    transition:background 0.15s;user-select:none;white-space:nowrap;
+                }
+                .kapple-qdrop-btn:hover { background:rgba(255,255,255,0.15); }
+                .kapple-qdrop-chevron { font-size:8px;color:rgba(255,255,255,0.45);flex-shrink:0; }
+                .kapple-qdrop-menu {
+                    background:rgba(32,32,36,0.72);
+                    border:0.5px solid rgba(255,255,255,0.14);
+                    border-radius:10px;
+                    box-shadow:0 8px 32px rgba(0,0,0,0.6),0 1px 0 rgba(255,255,255,0.06) inset;
+                    backdrop-filter:blur(40px) saturate(2.0);
+                    -webkit-backdrop-filter:blur(40px) saturate(2.0);
+                    overflow:hidden;padding:4px 0;
+                }
+                .kapple-qdrop-item {
+                    display:flex;align-items:center;gap:0;
+                    padding:0;cursor:pointer;
+                    font-family:-apple-system,SF Pro Text,system-ui,sans-serif;
+                    font-size:11px;color:rgba(255,255,255,0.88);
+                    transition:background 0.1s;
+                    border-radius:0;position:relative;white-space:nowrap;
+                }
+                .kapple-qdrop-item:hover { background:rgba(255,255,255,0.07); }
+                .kapple-qdrop-accent {
+                    width:3px;align-self:stretch;flex-shrink:0;
+                    background:transparent;border-radius:0;
+                    transition:background 0.15s;
+                }
+                .kapple-qdrop-item.selected .kapple-qdrop-accent { background:#fc3c44; }
+                .kapple-qdrop-item-label {
+                    flex:1;padding:8px 16px 8px 10px;
+                }
+                .kapple-qdrop-item.selected .kapple-qdrop-item-label { color:#fff;font-weight:500; }
+            `;
+            document.head.appendChild(ds);
+        }
+        // The toggle only records the preference. Lossless needs the DRM layer and a signed-in account; without
+        // either, the toggle and the quality dropdown are shown as AAC / High Quality, greyed out, and the saved
+        // preference is left alone so it comes back after signing in.
+        const losslessUsable = drmAvailable && drmSignedIn;
+        const losslessOn = prefs['lossless-enabled'] !== false && losslessUsable;
+        // Always build the full option set — the greyed row prevents interaction when lossless is off,
+        // and toggling on restores the saved choice.
+        const qualityOpts = [
+            { value: 'high-quality',    label: 'High Quality (AAC 256 kbps)' },
+            { value: 'lossless',        label: 'Lossless (ALAC up to 24-bit / 48 kHz)' },
+            { value: 'hi-res-lossless', label: 'Hi-Res Lossless (ALAC up to 24-bit / 192 kHz)' },
+        ];
+        const { wrap: sqWrap, setValue: setSQ } = _kappleMakeQualityDropdown('streaming-quality', prefs, qualityOpts);
+        // Clamp display to 'high-quality' when lossless is disabled — saved pref may be lossless/hi-res.
+        if (!losslessOn) setSQ('high-quality');
+        // Reset button lives outside the greyed row so it stays clickable even when
+        // lossless is disabled — clicking it re-enables lossless and restores quality.
+        const sqResetBtn = _kappleMiniBtn(() => {
+            // Re-enable lossless toggle if it was off.
+            if (!losslessToggle._cb.checked) losslessToggle.click(); // runs the toggle's own handler
+            setSQ('lossless');
+            window.kappleBridge?.setTweak('streaming-quality', 'lossless');
+            _streamingQuality = 'lossless';
+        });
+        if (!losslessUsable) { sqResetBtn.style.opacity = '0.38'; sqResetBtn.style.pointerEvents = 'none'; }
+        // Wrap: greyed dropdown + always-active reset side by side.
+        const sqInner = document.createElement('div');
+        sqInner.style.cssText = 'flex:1;display:flex;align-items:center;gap:8px;';
+        const sqQualityWrap = document.createElement('div');
+        sqQualityWrap.style.cssText = 'flex:1;display:flex;align-items:center;gap:8px;';
+        sqQualityWrap.append(sqWrap);
+        sqInner.append(sqQualityWrap, sqResetBtn);
+        // Grey only the dropdown half, not the reset button, while lossless is off.
+        function _applyLosslessRowState(on) {
+            sqQualityWrap.style.opacity = on ? '1' : '0.38';
+            sqQualityWrap.style.pointerEvents = on ? '' : 'none';
+        }
+        _applyLosslessRowState(losslessOn);
+        const sqRow = makeRow('Streaming', sqInner,
+            !drmAvailable ? 'AAC only: this build has no DRM layer'
+                : drmSignedIn ? null : 'Sign in to Apple Music to stream lossless; AAC plays until then',
+            true);
+
+        let _onLosslessChange = null;
+        const losslessToggle = _kappleIOSToggle(losslessOn, v => {
+            window.kappleBridge?.setTweak('lossless-enabled', v);
+            _applyLosslessRowState(v);
+            if (!v) {
+                setSQ('high-quality');
+                _streamingQuality = 'high-quality';
+            } else {
+                const savedSQ = prefs['streaming-quality'] || 'lossless';
+                setSQ(savedSQ);
+                _streamingQuality = savedSQ;
+            }
+            _onLosslessChange?.(v);
+        });
+        if (!losslessUsable) {
+            losslessToggle.style.opacity = '0.4';
+            losslessToggle.style.pointerEvents = 'none';
+            losslessToggle.title = drmAvailable ? 'Sign in to Apple Music to use lossless'
+                : 'Lossless needs the DRM layer, which this build does not include';
+        }
+        aqBody.appendChild(makeRow('Lossless Audio', losslessToggle,
+            !drmAvailable ? 'Not available: this build has no DRM layer, so AAC plays'
+                : drmSignedIn ? 'Stream lossless audio (ALAC) when available'
+                              : 'Sign in to Apple Music to enable; AAC plays until then',
+            false));
+        aqBody.appendChild(sqRow);
+
+        const atmosOn = _atmosEnabled && Boolean(_engineCaps.atmos);
+        const atmosToggle = _kappleIOSToggle(atmosOn, v => {
+            _atmosEnabled = v;
+            window.kappleBridge?.setTweak('atmos-enabled', v);
+        });
+        if (!losslessUsable || !_engineCaps.atmos) {
+            atmosToggle.style.opacity = '0.38';
+            atmosToggle.style.pointerEvents = 'none';
+        }
+        aqBody.appendChild(makeRow('Dolby Atmos', atmosToggle,
+            'Play Dolby Atmos spatial audio when available', false));
+
+        return { wrap, onLosslessChange: fn => { _onLosslessChange = fn; } };
+    }
+
+    async function _buildCacheSection() {
+        const { wrap, body: cBody } = makeSection('Playback Cache');
+        const cacheStats = await fetch(`${ENGINE}/api/v1/cache/stats`).then(r => r.json()).catch(() => null);
+        const mvCacheInfo = await fetch(`${ENGINE}/api/v1/cache/mv`).then(r => r.json()).catch(() => null);
+        const persist = cacheStats?.persistent;
+        if (persist?.available !== false) {
+            const usedMB   = Math.round((persist?.sizeBytes ?? 0) / (1024 * 1024));
+            const limitMB  = Math.round((persist?.limitBytes ?? 500 * 1024 * 1024) / (1024 * 1024));
+            const ttlDays  = persist?.ttlDays ?? 5;
+            const songsSubhead = document.createElement('div');
+            songsSubhead.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;color:rgba(255,255,255,0.35);padding:12px 0 4px;text-transform:uppercase;';
+            songsSubhead.textContent = 'Songs';
+            cBody.appendChild(songsSubhead);
+            const pct = limitMB > 0 ? Math.min(100, Math.round(usedMB / limitMB * 100)) : 0;
+            const barWrap = document.createElement('div');
+            barWrap.style.cssText = 'flex:1;';
+            const barBg = document.createElement('div');
+            barBg.style.cssText = 'height:4px;background:rgba(255,255,255,0.12);border-radius:2px;overflow:hidden;margin-bottom:4px;';
+            const barFill = document.createElement('div');
+            barFill.style.cssText = `height:100%;width:${pct}%;background:#fc3c44;border-radius:2px;`;
+            barBg.appendChild(barFill);
+            const barLabel = document.createElement('div');
+            barLabel.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);';
+            barLabel.textContent = `${usedMB} MB / ${limitMB} MB`;
+            barWrap.appendChild(barBg); barWrap.appendChild(barLabel);
+            cBody.appendChild(makeRow('Song cache used', barWrap, 'Frequently played songs cached to disk', false));
+            const szVal = document.createElement('span');
+            szVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);min-width:62px;text-align:right;white-space:nowrap;flex-shrink:0;';
+            szVal.textContent = `${limitMB} MB`;
+            const szSl = document.createElement('input');
+            szSl.type = 'range'; szSl.min = 100; szSl.max = 10000; szSl.step = 100; szSl.value = limitMB;
+            szSl.style.cssText = 'flex:1;accent-color:#fc3c44;';
+            szSl.oninput = () => { szVal.textContent = `${szSl.value} MB`; };
+            szSl.onchange = () => {
+                const v = +szSl.value;
+                window.kappleBridge?.setPref('persistLimitMB', v);
+                fetch(`${ENGINE}/api/v1/cache/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persistLimitMB: v }) }).catch(() => {});
+            };
+            const szResetBtn = _kappleMiniBtn(() => {
+                szSl.value = 500; szVal.textContent = '500 MB';
+                window.kappleBridge?.setPref('persistLimitMB', 500);
+                fetch(`${ENGINE}/api/v1/cache/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persistLimitMB: 500 }) }).catch(() => {});
+            });
+            const szRow = document.createElement('div');
+            szRow.style.cssText = 'display:flex;align-items:center;flex:1;gap:8px;';
+            szRow.append(szSl, szVal, szResetBtn);
+            cBody.appendChild(makeRow('Cache size limit', szRow, null, false));
+            const ttlInp = document.createElement('input');
+            ttlInp.type = 'number'; ttlInp.min = 1; ttlInp.max = 365; ttlInp.value = ttlDays;
+            ttlInp.style.cssText = FF + 'width:60px;padding:4px 8px;border-radius:6px;border:none;font-size:13px;background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);text-align:center;';
+            ttlInp.onchange = () => {
+                const v = Math.max(1, +ttlInp.value || 5);
+                ttlInp.value = v;
+                window.kappleBridge?.setPref('persistTTLDays', v);
+                fetch(`${ENGINE}/api/v1/cache/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persistTTLDays: v }) }).catch(() => {});
+            };
+            const ttlWrap = document.createElement('div');
+            ttlWrap.style.cssText = 'display:flex;align-items:center;gap:6px;';
+            ttlWrap.appendChild(ttlInp);
+            const ttlUnit = document.createElement('span');
+            ttlUnit.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);';
+            ttlUnit.textContent = 'days';
+            ttlWrap.appendChild(ttlUnit);
+            const ttlResetBtn = _kappleMiniBtn(() => {
+                ttlInp.value = 5;
+                window.kappleBridge?.setPref('persistTTLDays', 5);
+                fetch(`${ENGINE}/api/v1/cache/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persistTTLDays: 5 }) }).catch(() => {});
+            });
+            ttlWrap.appendChild(ttlResetBtn);
+            cBody.appendChild(makeRow('Expiry', ttlWrap, 'Songs unused longer than this are removed', false));
+            const clearRow = document.createElement('div');
+            clearRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
+            const clearSongsBtn = makeBtn('Clear Songs');
+            clearSongsBtn.onclick = () => {
+                fetch(`${ENGINE}/api/v1/cache/playback?what=persistent`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
+            };
+            const clearAudioSegBtn = makeBtn('Clear Audio Cache');
+            clearAudioSegBtn.title = 'Clears cached AAC audio HLS segments (~/.cache/kapple-music/engine/segments/)';
+            clearAudioSegBtn.onclick = () => {
+                fetch(`${ENGINE}/api/v1/cache/playback?what=segments`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
+            };
+            clearRow.appendChild(clearSongsBtn);
+            clearRow.appendChild(clearAudioSegBtn);
+            cBody.appendChild(clearRow);
+        }
+
+        // ── MV cache — inlined inside Playback Cache card ──────────────────────
+        const mvSubhead = document.createElement('div');
+        mvSubhead.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;color:rgba(255,255,255,0.35);padding:14px 0 4px;text-transform:uppercase;border-top:0.5px solid rgba(255,255,255,0.1);margin-top:2px;';
+        mvSubhead.textContent = 'Music Video';
+        cBody.appendChild(mvSubhead);
+
+        const mvEnabled = mvCacheInfo?.enabled ?? true;
+        const mvMaxBytes = mvCacheInfo?.maxBytes ?? (2 * 1024 * 1024 * 1024);
+        const mvSizeBytes = mvCacheInfo?.sizeBytes ?? 0;
+        const mvMaxGB = +(mvMaxBytes / (1024 * 1024 * 1024)).toFixed(1);
+        const mvUsedMB = Math.round(mvSizeBytes / (1024 * 1024));
+        const mvMaxMBLabel = Math.round(mvMaxBytes / (1024 * 1024));
+        const mvPct = mvMaxBytes > 0 ? Math.min(100, Math.round(mvSizeBytes / mvMaxBytes * 100)) : 0;
+
+        // MV cache used bar
+        const mvBarWrap = document.createElement('div');
+        mvBarWrap.style.cssText = 'flex:1;';
+        const mvBarBg = document.createElement('div');
+        mvBarBg.style.cssText = 'height:4px;background:rgba(255,255,255,0.12);border-radius:2px;overflow:hidden;margin-bottom:4px;';
+        const mvBarFill = document.createElement('div');
+        mvBarFill.style.cssText = `height:100%;width:${mvPct}%;background:#fc3c44;border-radius:2px;`;
+        mvBarBg.appendChild(mvBarFill);
+        const mvBarLabel = document.createElement('div');
+        mvBarLabel.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);';
+        const mvQuality = mvCacheInfo?.quality;
+        mvBarLabel.textContent = mvQuality
+            ? `${mvUsedMB} MB / ${mvMaxMBLabel} MB · ${mvQuality}`
+            : `${mvUsedMB} MB / ${mvMaxMBLabel} MB`;
+        mvBarWrap.appendChild(mvBarBg); mvBarWrap.appendChild(mvBarLabel);
+        cBody.appendChild(makeRow('Cache used', mvBarWrap, null, false));
+
+        const mvToggle = _kappleIOSToggle(mvEnabled, v => {
+            mvCapSl.disabled = !v;
+            fetch(`${ENGINE}/api/v1/cache/mv`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: v }),
+            }).catch(() => {});
+        });
+        cBody.appendChild(makeRow('Cache MV segments', mvToggle, 'Stores downloaded video segments so replays start instantly', false));
+
+        const mvMaxMB = Math.round(mvMaxGB * 1024);
+        const mvCapVal = document.createElement('span');
+        mvCapVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);min-width:62px;text-align:right;white-space:nowrap;flex-shrink:0;';
+        mvCapVal.textContent = `${mvMaxMB} MB`;
+        const mvCapSl = document.createElement('input');
+        mvCapSl.type = 'range'; mvCapSl.min = 512; mvCapSl.max = 20480; mvCapSl.step = 512;
+        mvCapSl.value = mvMaxMB;
+        mvCapSl.style.cssText = 'flex:1;accent-color:#fc3c44;';
+        mvCapSl.disabled = !mvEnabled;
+        mvCapSl.oninput = () => { mvCapVal.textContent = `${mvCapSl.value} MB`; };
+        mvCapSl.onchange = () => {
+            fetch(`${ENGINE}/api/v1/cache/mv`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ maxBytes: Math.round(+mvCapSl.value * 1024 * 1024) }),
+            }).catch(() => {});
+        };
+        const mvCapResetBtn = _kappleMiniBtn(() => {
+            mvCapSl.value = 2048; mvCapVal.textContent = '2048 MB';
+            fetch(`${ENGINE}/api/v1/cache/mv`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxBytes: 2 * 1024 * 1024 * 1024 }) }).catch(() => {});
+        });
+        const mvCapRow = document.createElement('div');
+        mvCapRow.style.cssText = 'display:flex;align-items:center;flex:1;gap:8px;';
+        mvCapRow.append(mvCapSl, mvCapVal, mvCapResetBtn);
+        cBody.appendChild(makeRow('Capacity limit', mvCapRow, 'LRU eviction — oldest segments removed when limit is reached', false));
+
+        const mvClearRow = document.createElement('div');
+        mvClearRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
+        const mvClearBtn = makeBtn('Clear MV Cache');
+        mvClearBtn.onclick = () => {
+            fetch(`${ENGINE}/api/v1/cache/mv`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
+        };
+        mvClearRow.appendChild(mvClearBtn);
+        cBody.appendChild(mvClearRow);
+
+        return wrap;
+    }
+
+    function _buildContentMarkersRows(dlBody, prefs, makeRow, makeIOSToggle, makeMiniBtn) {
+        dlBody.appendChild(_dlSubhead('Content Markers'));
+        function makeMarkerInput(prefKey, defaultVal) {
+            const inp = document.createElement('input');
+            inp.type = 'text'; inp.value = prefs[prefKey] || defaultVal; inp.maxLength = 8;
+            inp.style.cssText = FF + 'width:60px;padding:4px 8px;border-radius:7px;text-align:center;background:rgba(255,255,255,0.08);border:0.5px solid rgba(255,255,255,0.15);color:rgba(255,255,255,0.88);font-size:12.5px;font-family:ui-monospace,monospace;outline:none;transition:border-color 0.15s;';
+            inp.onfocus = () => { inp.style.borderColor = 'rgba(252,60,68,0.5)'; };
+            inp.onblur  = () => { inp.style.borderColor = 'rgba(255,255,255,0.15)'; };
+            inp.oninput = () => window.kappleBridge?.setTweak(prefKey, inp.value);
+            return inp;
+        }
+        function makeMarkerControl(prefKey, defaultVal) {
+            const inp = makeMarkerInput(prefKey, defaultVal);
+            const resetBtn = makeMiniBtn('', () => { inp.value = defaultVal; window.kappleBridge?.setTweak(prefKey, defaultVal); });
+            const w = document.createElement('div'); w.style.cssText = 'display:flex;align-items:center;gap:6px;';
+            w.append(inp, resetBtn); return w;
+        }
+        function makeDependentRow(label, control) {
+            const w = document.createElement('div');
+            w.style.cssText = 'display:flex;align-items:center;padding:9px 0 9px 14px;border-bottom:0.5px solid rgba(255,255,255,0.07);';
+            const lbl = document.createElement('div'); lbl.style.cssText = FF + 'flex:1;font-size:13px;color:rgba(255,255,255,0.45);'; lbl.textContent = label;
+            if (control.style) control.style.marginLeft = 'auto';
+            w.append(lbl, control); return w;
+        }
+        function makeMarkerRow(label, prefKey, marker, hint, isLast) {
+            const on = prefKey === 'explicit-enabled' ? prefs[prefKey] !== false : !!(prefs[prefKey]);
+            const inpRow = makeDependentRow('Marker text', makeMarkerControl(prefKey.replace('-enabled', '-marker'), marker));
+            inpRow.style.display = on ? '' : 'none';
+            dlBody.appendChild(makeRow(label,
+                makeIOSToggle(on, v => { window.kappleBridge?.setTweak(prefKey, v); inpRow.style.display = v ? '' : 'none'; }),
+                hint, isLast));
+            dlBody.appendChild(inpRow);
+        }
+        makeMarkerRow('Explicit content',      'explicit-enabled', '[E]', 'Add [E] to filenames of explicit tracks', false);
+        makeMarkerRow('Clean content',         'clean-enabled',    '[C]', 'Add [C] to filenames of clean/censored tracks', false);
+        makeMarkerRow('Apple Digital Masters', 'adm-enabled',      '[M]', 'Add [M] to filenames of tracks mastered for Apple Music', false);
+        dlBody.appendChild(makeRow('Playlist metadata',
+            makeIOSToggle(!!(prefs['use-songinfo-for-playlist']), v => window.kappleBridge?.setTweak('use-songinfo-for-playlist', v)),
+            'Use original album track number and album name instead of playlist position when downloading a playlist', true));
+    }
+
+    function _buildDownloadsSection(prefs, tools, drmSignedIn, drmAvailable = true) {
+        const { wrap, body: dlBody } = makeSection('Downloads');
+        function makeIOSToggle(on, onChange) { return _kappleIOSToggle(on, onChange); }
+        function makeMiniBtn(_, onClick) { return _kappleMiniBtn(onClick); }
+        // Lossless and hi-res options require DRM AND lossless pref enabled.
+        const losslessAllowed = drmSignedIn && prefs['lossless-enabled'] !== false;
+        let previewEl = null;
+        function updatePreview() {
+            if (!previewEl) return;
+            const trackTmpl = prefs['dl-filename-track'] || '{track_number:02d} - {title}';
+            const albumTmpl = prefs['dl-dirname-album'] || '{album_artist}/{year} - {album}';
+            previewEl.textContent = _dlRenderTemplate(albumTmpl) + '/' + _dlRenderTemplate(trackTmpl) + '.m4a';
+        }
+        function makeTemplateRow(label, presets, savedValue, prefKey, suffix) {
+            return _kappleMakeTemplateRow(label, presets, savedValue, prefKey, suffix, prefs, updatePreview);
+        }
+
+        // ── Filename ──
+        dlBody.appendChild(_dlSubhead('Filename'));
+        const TRACK_PRESETS = [
+            { value: '{track_number:02d} - {title}', label: 'Track# - Title' },
+            { value: '{title}',                       label: 'Title only' },
+            { value: '{artist} - {title}',            label: 'Artist - Title' },
+        ];
+        const ALBUM_PRESETS = [
+            { value: '{album_artist}/{year} - {album}', label: 'Artist/Year - Album' },
+            { value: '{album_artist}/{album}',           label: 'Artist/Album' },
+            { value: '{album}',                          label: 'Album only' },
+        ];
+        dlBody.appendChild(makeRow('Track filename',
+            makeTemplateRow('Track filename', TRACK_PRESETS, prefs['dl-filename-track'] || TRACK_PRESETS[0].value, 'dl-filename-track', '.m4a'),
+            null, false));
+        dlBody.appendChild(makeRow('Album folder',
+            makeTemplateRow('Album folder', ALBUM_PRESETS, prefs['dl-dirname-album'] || ALBUM_PRESETS[0].value, 'dl-dirname-album', '/'),
+            null, false));
+        const previewWrap = document.createElement('div');
+        previewWrap.style.cssText = FF + 'font-size:10.5px;color:rgba(255,255,255,0.3);font-family:ui-monospace,monospace;padding:4px 0 10px;word-break:break-all;';
+        previewEl = previewWrap;
+        dlBody.appendChild(previewWrap);
+        updatePreview();
+
+        // ── Format ──
+        dlBody.appendChild(_dlSubhead('Format'));
+        // Always build full option set so the dropdown menu stays complete after re-enabling lossless.
+        // The same list as the streaming dropdown; signed out it shows High Quality and is greyed out.
+        const fullQualityOpts = [
+            { value: 'high-quality',    label: 'High Quality (AAC 256 kbps)' },
+            { value: 'lossless',        label: 'Lossless (ALAC up to 24-bit / 48 kHz)' },
+            { value: 'hi-res-lossless', label: 'Hi-Res Lossless (ALAC up to 24-bit / 192 kHz)' },
+        ];
+        const { wrap: dlQWrap, setValue: setDlQ } = _kappleMakeQualityDropdown('dl-quality', prefs, fullQualityOpts);
+        // Clamp display to 'high-quality' when lossless is unavailable.
+        if (!losslessAllowed) setDlQ('high-quality');
+        const dlQReset = makeMiniBtn('', () => {
+            if (!_dlLosslessOn) return;
+            setDlQ('lossless');
+            window.kappleBridge?.setTweak('dl-quality', 'lossless');
+        });
+        const dlQInner = document.createElement('div');
+        dlQInner.style.cssText = 'flex:1;display:flex;align-items:center;gap:8px;';
+        const dlQDropWrap = document.createElement('div');
+        dlQDropWrap.style.cssText = 'flex:1;display:flex;align-items:center;gap:8px;';
+        dlQDropWrap.appendChild(dlQWrap);
+        dlQInner.append(dlQDropWrap, dlQReset);
+        let _dlLosslessOn = losslessAllowed;
+        function applyDlLossless(on) {
+            _dlLosslessOn = on;
+            dlQDropWrap.style.opacity = on ? '1' : '0.38';
+            dlQDropWrap.style.pointerEvents = on ? '' : 'none';
+            dlQReset.style.opacity = on ? '1' : '0.38';
+            if (!on) {
+                setDlQ('high-quality');
+            } else {
+                setDlQ(prefs['dl-quality'] || 'lossless');
+            }
+        }
+        applyDlLossless(losslessAllowed);
+        dlBody.appendChild(makeRow('Quality', dlQInner,
+            !drmSignedIn ? (drmAvailable ? 'Sign in to Apple Music to download lossless'
+                                         : 'Lossless downloads need the DRM layer, which this build does not include') : null,
+            true));
+
+        // ── FFmpeg indicator — right-aligned status control in a makeRow ──
+        // The engine runs ffmpeg and reports what it found: whether it works, its version and encoders. The row
+        // checks again each time Settings opens and whenever the custom path changes.
+        const ffmpegIndCtrl = document.createElement('div');
+        ffmpegIndCtrl.style.cssText = 'display:flex;align-items:center;gap:6px;';
+        const ffmpegDot = document.createElement('span');
+        const ffmpegLabel = document.createElement('span');
+        ffmpegLabel.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.7);';
+        ffmpegIndCtrl.append(ffmpegDot, ffmpegLabel);
+        const ffmpegRow = makeRow('FFmpeg', ffmpegIndCtrl, 'Checking…', false);
+        dlBody.appendChild(ffmpegRow);
+        const ffmpegSub = ffmpegRow.firstChild.children[1];
+
+        const ffmpegToggle = makeIOSToggle(!!(prefs['dl-ffmpeg-enabled']), v => window.kappleBridge?.setTweak('dl-ffmpeg-enabled', v));
+        dlBody.appendChild(makeRow('Convert with FFmpeg', ffmpegToggle, 'Re-encode downloaded files with FFmpeg', false));
+
+        function applyFfmpeg(info) {
+            const found = info?.available === true;
+            const enc = info?.encoders; // an older engine sends no encoder list
+            const canEncode = !enc || enc.aac === true || enc.flac === true;
+            const usable = found && canEncode;
+            ffmpegDot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${usable ? '#34c759' : found ? '#ff9f0a' : '#ff3b30'};`;
+            const missing = !found && (!info?.error || info.error === 'not found');
+            ffmpegLabel.textContent = found ? (info.version || 'Available') : missing ? 'Not found' : 'Not working';
+            ffmpegSub.textContent = !found ? (missing ? 'Install FFmpeg or set a custom path below' : info.error)
+                : !canEncode ? 'This FFmpeg has no AAC or FLAC encoder, so it cannot re-encode downloads'
+                : enc ? `Available for re-encoding (${[enc.aac && 'AAC', enc.flac && 'FLAC'].filter(Boolean).join(', ')})`
+                : 'Available for re-encoding';
+            ffmpegToggle.style.opacity = usable ? '' : '0.4';
+            ffmpegToggle.style.pointerEvents = usable ? '' : 'none';
+            ffmpegToggle.title = usable ? '' : 'FFmpeg is not available';
+            if (!usable) ffmpegToggle._cb.checked = false; // shown off; the saved preference is left alone
+        }
+        applyFfmpeg(tools?.ffmpeg);
+        let ffmpegCheck = 0;
+        function recheckFfmpeg(customPath) {
+            const mine = ++ffmpegCheck; // a slow answer must not overwrite a newer one
+            fetch(`${ENGINE}/api/v1/tools?ffmpegPath=${encodeURIComponent(customPath || '')}`)
+                .then(r => r.json())
+                .then(t => { if (mine === ffmpegCheck) applyFfmpeg(t?.ffmpeg); })
+                .catch(() => {});
+        }
+        recheckFfmpeg(prefs['ffmpeg-path']);
+
+        // FFmpeg custom path — lets users point to a non-PATH ffmpeg binary.
+        const ffmpegPathInp = document.createElement('input');
+        ffmpegPathInp.type = 'text';
+        ffmpegPathInp.placeholder = 'Default (from PATH)';
+        ffmpegPathInp.value = prefs['ffmpeg-path'] || '';
+        ffmpegPathInp.style.cssText = FF + 'flex:1;min-width:0;padding:5px 9px;border-radius:7px;background:rgba(255,255,255,0.07);border:0.5px solid rgba(255,255,255,0.14);color:rgba(255,255,255,0.85);font-size:11.5px;font-family:ui-monospace,monospace;outline:none;transition:border-color 0.15s;';
+        ffmpegPathInp.onfocus = () => { ffmpegPathInp.style.borderColor = 'rgba(252,60,68,0.5)'; };
+        ffmpegPathInp.onblur  = () => { ffmpegPathInp.style.borderColor = 'rgba(255,255,255,0.14)'; const v = ffmpegPathInp.value.trim(); window.kappleBridge?.setTweak('ffmpeg-path', v); recheckFfmpeg(v); };
+        const ffmpegPathRow = document.createElement('div');
+        ffmpegPathRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex:1;';
+        ffmpegPathRow.appendChild(ffmpegPathInp);
+        dlBody.appendChild(makeRow('FFmpeg path', ffmpegPathRow, 'Leave blank to use system PATH', false));
+
+        const embedArtToggle = makeIOSToggle(prefs['dl-embed-art'] !== false, v => window.kappleBridge?.setTweak('dl-embed-art', v));
+        dlBody.appendChild(makeRow('Embed artwork', embedArtToggle, null, false));
+
+        const motionArtToggle = makeIOSToggle(!!(prefs['dl-motion-art']), v => window.kappleBridge?.setTweak('dl-motion-art', v));
+        dlBody.appendChild(makeRow('Download animated artwork', motionArtToggle, 'Save motion cover as a separate video file alongside the track', false));
+
+        // ── MV format ──
+        dlBody.appendChild(_dlSubhead('Music Video'));
+        const MV_RES_OPTS = [
+            { value: 'best',  label: 'Best Available' },
+            { value: '4k',    label: '4K (2160p)' },
+            { value: '1080p', label: '1080p' },
+            { value: '720p',  label: '720p' },
+            { value: '480p',  label: '480p' },
+        ];
+        const { wrap: mvResDd } = _dlDropdown(MV_RES_OPTS, prefs['dl-mv-quality'] || 'best', v => {
+            if (!drmSignedIn) return;
+            window.kappleBridge?.setTweak('dl-mv-quality', v);
+        });
+        if (!drmSignedIn) { mvResDd.style.opacity = '0.38'; mvResDd.style.pointerEvents = 'none'; }
+        dlBody.appendChild(makeRow('Resolution', mvResDd,
+            drmSignedIn ? null : 'Music video downloads are available once the DRM session is ready',
+            false));
+
+        const ART_OPTS = [
+            { value: '600',  label: '600 × 600' },
+            { value: '1200', label: '1200 × 1200' },
+            { value: '3000', label: '3000 × 3000' },
+        ];
+        const { wrap: artDd } = _dlDropdown(ART_OPTS, prefs['dl-artwork-size'] || '1200', v => window.kappleBridge?.setTweak('dl-artwork-size', v));
+        dlBody.appendChild(makeRow('Artwork size', artDd, null, false));
+
+        // ── Lyrics ──
+        dlBody.appendChild(_dlSubhead('Lyrics'));
+        const lyricsToggle = makeIOSToggle(prefs['dl-lyrics'] !== false, v => window.kappleBridge?.setTweak('dl-lyrics', v));
+        dlBody.appendChild(makeRow('Embed lyrics', lyricsToggle, null, false));
+        const timedLyricsToggle = makeIOSToggle(prefs['dl-timed-lyrics'] !== false, v => window.kappleBridge?.setTweak('dl-timed-lyrics', v));
+        dlBody.appendChild(makeRow('Timed lyrics (SYLT)', timedLyricsToggle, null, false));
+
+        // ── Content markers ──
+        _buildContentMarkersRows(dlBody, prefs, makeRow, makeIOSToggle, makeMiniBtn);
+
+        // ── Queue ──
+        dlBody.appendChild(_dlSubhead('Queue'));
+        dlBody.appendChild(makeRow('Retry on fail',
+            makeIOSToggle(prefs['retry-on-fail'] !== false, v => window.kappleBridge?.setTweak('retry-on-fail', v)),
+            'Automatically retry a failed download', false));
+        const RETRY_TIMEOUT_OPTS = [
+            { value: 15,  label: '15 seconds' },
+            { value: 30,  label: '30 seconds' },
+            { value: 60,  label: '1 minute' },
+            { value: 300, label: '5 minutes' },
+        ];
+        const { wrap: retryToDd } = _dlDropdown(RETRY_TIMEOUT_OPTS, parseInt(prefs['retry-timeout'] ?? '30', 10),
+            v => window.kappleBridge?.setTweak('retry-timeout', parseInt(v, 10)));
+        dlBody.appendChild(makeRow('Retry after', retryToDd, null, false));
+        return { wrap, applyLossless: applyDlLossless };
+    }
+
+    async function _buildPlaybackSection(prefs) {
+        const { wrap, body } = makeSection('Playback');
+
+        // Resume playback on launch
+        const resumeRaw = await window.kappleBridge?.storeRead('resumeEnabled').catch(() => null);
+        const resumeOn  = resumeRaw !== 'false' && resumeRaw !== false;
+        const resumeToggle = _kappleIOSToggle(resumeOn, async (v) => {
+            _resumeEnabled = v;
+            await window.kappleBridge?.storeWrite('resumeEnabled', String(v)).catch(() => {});
+            if (!v) _resumeClear();
+        });
+        body.appendChild(makeRow('Resume on launch', resumeToggle,
+            'Offer to restore your last queue and position on launch', false));
+
+        // Sound Check (loudness normalization) — experimental
+        const scRaw = await window.kappleBridge?.storeRead('soundCheckEnabled').catch(() => null);
+        const scOn  = scRaw === 'true' || scRaw === true;
+        const scToggle = _kappleIOSToggle(scOn, async (v) => {
+            await window.kappleBridge?.storeWrite('soundCheckEnabled', String(v)).catch(() => {});
+            _scSetEnabled(v);
+        });
+        body.appendChild(makeRow('Loudness Normalisation', scToggle,
+            'Normalize track loudness to a consistent level (experimental)', false));
+
+        // ── Crossfade (AAC only) ──────────────────────────────────────────────
+        // Mode selector: Off / Automatic / Manual. Automatic uses Apple's default
+        // length with the dynamic skip logic; Manual exposes a 1–12s slider.
+        const _xfModes = ['off', 'auto', 'adaptive', 'manual'];
+        const xfModeInit = _xfModes.includes(prefs?.['crossfade-mode'])
+            ? prefs['crossfade-mode']
+            : ((Number(prefs?.['crossfade-sec']) || 0) > 0 ? 'manual' : 'off');
+        const xfManualInit = Math.min(12, Math.max(1, Number(prefs?.['crossfade-sec']) || 6));
+
+        // Manual seconds slider (its own row; shown only in Manual mode).
+        const xfVal = document.createElement('span');
+        xfVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:38px;text-align:right;';
+        xfVal.textContent = `${xfManualInit}s`;
+        const xfSl = document.createElement('input');
+        xfSl.type = 'range'; xfSl.min = 1; xfSl.max = 12; xfSl.step = 1; xfSl.value = xfManualInit;
+        xfSl.style.cssText = 'flex:1;accent-color:#fc3c44;margin:0 10px;';
+        xfSl.oninput = () => { const v = +xfSl.value; xfVal.textContent = `${v}s`; _xfSetManualSec(v); };
+        const xfSecInner = document.createElement('div');
+        xfSecInner.style.cssText = 'display:flex;align-items:center;flex:1;';
+        xfSecInner.append(xfSl, xfVal);
+        const xfSecRow = makeRow('Duration', xfSecInner, null, false);
+        xfSecRow.style.paddingLeft = '14px';
+
+        // Sub-option rows.
+        const gaplessOn = prefs?.['xf-preserve-gapless'] !== false;
+        const gaplessToggle = _kappleIOSToggle(gaplessOn, (v) => {
+            _xfPreserveGapless = v;
+            window.kappleBridge?.setTweak('xf-preserve-gapless', v);
+        });
+        const gaplessRow = makeRow('Keep albums gapless', gaplessToggle,
+            'Skip crossfade between consecutive tracks of the same album', false);
+        gaplessRow.style.paddingLeft = '14px';
+
+        const stationOn = prefs?.['xf-station'] !== false;
+        const stationToggle = _kappleIOSToggle(stationOn, (v) => {
+            _xfStationEnabled = v;
+            window.kappleBridge?.setTweak('xf-station', v);
+        });
+        const stationRow = makeRow('Crossfade autoplay & stations', stationToggle,
+            'Wait for the next recommended track so it fades in consistently', false);
+        stationRow.style.paddingLeft = '14px';
+
+        // Show/hide dependent rows for the current mode.
+        const xfApplyMode = (mode) => {
+            xfSecRow.style.display  = mode === 'manual' ? '' : 'none';
+            const on = mode !== 'off';
+            gaplessRow.style.display = on ? '' : 'none';
+            stationRow.style.display = on ? '' : 'none';
+        };
+        const { wrap: xfModeWrap } = _kappleMakeQualityDropdown('crossfade-mode', { 'crossfade-mode': xfModeInit }, [
+            { value: 'off',      label: 'Off' },
+            { value: 'auto',     label: 'Automatic (Smart)' },
+            { value: 'adaptive', label: 'Automatic (Adaptive)' },
+            { value: 'manual',   label: 'Manual' },
+        ], (mode) => { _xfSetMode(mode); xfApplyMode(mode); });
+        body.appendChild(makeRow('Crossfade', xfModeWrap,
+            'Off · Smart (fixed) · Adaptive (per-track) · Manual — AAC only', false));
+        body.appendChild(xfSecRow);
+        body.appendChild(gaplessRow);
+        body.appendChild(stationRow);
+        xfApplyMode(xfModeInit);
+
+        // Discord Rich Presence
+        const discordRaw = await window.kappleBridge?.storeRead('discordEnabled').catch(() => null);
+        const discordOn  = discordRaw === 'true' || discordRaw === true;
+        const discordToggle = _kappleIOSToggle(discordOn, async (v) => {
+            _discordEnabled = v;
+            await window.kappleBridge?.storeWrite('discordEnabled', String(v)).catch(() => {});
+            if (v) _discordUpdateNow();
+            else window.kappleBridge?.discordDisable?.();
+        });
+        body.appendChild(makeRow('Discord Rich Presence', discordToggle,
+            'Show the current track on your Discord profile (requires a client ID in main.mjs)', false));
+
+        return { wrap };
+    }
+
+    // Settings → Links: which URL schemes Kapple Music claims as the system handler (the list and the
+    // choices live in the main process; kapple-music:// is always on).
+    function _buildLinksSection() {
+        const { wrap, body } = makeSection('Links');
+        const intro = document.createElement('div');
+        intro.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.42);line-height:1.5;padding:2px 0 10px;';
+        intro.textContent = 'Choose which links open in Kapple Music. kapple-music:// links always work. Turning a scheme on makes Kapple Music the app your system uses for it, replacing Apple\'s Music app or another player for those links. Plain https://music.apple.com links open in your browser; turn on music:// and use the "Open in Music" button on the website to send them here.';
+        body.appendChild(intro);
+        const rows = document.createElement('div');
+        body.appendChild(rows);
+        const render = (list) => {
+            rows.textContent = '';
+            let group = null;
+            for (const s of list) {
+                if (s.group !== group) {
+                    group = s.group;
+                    const h = document.createElement('div');
+                    h.textContent = s.groupTitle;
+                    h.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.5);padding:12px 0 2px;';
+                    rows.appendChild(h);
+                }
+                const toggle = _kappleIOSToggle(s.enabled, async (v) => {
+                    try { render(await window.kappleBridge.linksSet(s.scheme, v)); }
+                    catch (e) { console.warn('[Kapple Music Links] could not change', s.scheme, e?.message || e); }
+                });
+                const status = !s.enabled ? '' : (s.active ? ' · active' : ' · not active yet: check your system default apps');
+                rows.appendChild(makeRow(s.scheme + '://', toggle, s.note + status, false));
+            }
+        };
+        window.kappleBridge?.linksGet?.().then(render).catch(() => {});
+        return { wrap };
+    }
+
+    function _buildShortcutsSection() {
+        const { wrap, body } = makeSection('Keyboard Shortcuts');
+
+        // Master enable toggle.
+        const enToggle = _kappleIOSToggle(_hotkeysEnabled, async (v) => {
+            _hotkeysEnabled = v;
+            await window.kappleBridge?.storeWrite('hotkeysEnabled', String(v)).catch(() => {});
+        });
+        body.appendChild(makeRow('In-app shortcuts', enToggle,
+            'Control playback with the keyboard when the window is focused', false));
+
+        // One reassignable row per action.
+        const keyBtns = {};
+        for (const act of _HOTKEY_ACTIONS) {
+            const btn = makeBtn(_hotkeyKeyLabel(_hotkeyBindings[act.id]));
+            btn.style.minWidth = '58px';
+            keyBtns[act.id] = btn;
+            btn.onclick = () => {
+                btn.textContent = 'Press a key…';
+                _hotkeyCapture = (key) => {
+                    if (key) { _hotkeyBindings[act.id] = key; _hotkeySaveBindings(); }
+                    btn.textContent = _hotkeyKeyLabel(_hotkeyBindings[act.id]);
+                };
+            };
+            body.appendChild(makeRow(act.label, btn, null, false));
+        }
+
+        // Reset to defaults.
+        const resetRow = document.createElement('div');
+        resetRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
+        const resetBtn = makeBtn('Reset to defaults');
+        resetBtn.onclick = () => {
+            for (const act of _HOTKEY_ACTIONS) {
+                _hotkeyBindings[act.id] = act.def;
+                if (keyBtns[act.id]) keyBtns[act.id].textContent = _hotkeyKeyLabel(act.def);
+            }
+            _hotkeySaveBindings();
+        };
+        resetRow.appendChild(resetBtn);
+        body.appendChild(resetRow);
+
+        return { wrap };
+    }
+
+    // Small helper: a labelled note line linking to a setup page (opens externally).
+    function _scrobbleNote(html) {
+        const n = document.createElement('div');
+        n.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.42);line-height:1.5;padding:2px 0 10px;';
+        n.innerHTML = html;
+        n.querySelectorAll('a').forEach(a => {
+            a.style.cssText = 'color:#fc3c44;text-decoration:none;';
+            a.onclick = (e) => { e.preventDefault(); window.kappleBridge?.openExternal?.(a.getAttribute('href')) ?? window.open(a.getAttribute('href')); };
+        });
+        return n;
+    }
+
+    async function _buildScrobbleSection() {
+        const { wrap, body } = makeSection('Scrobbling');
+
+        // ── Last.fm ──────────────────────────────────────────────────────────
+        body.appendChild(_scrobbleSubhead('Last.fm'));
+        const lf = await window.kappleBridge?.lastfmStatus().catch(() => null) ?? {};
+
+        // Auto-seed hardcoded credentials if not yet stored.
+        if (LASTFM_API_KEY && (!lf.apiKey || !lf.secretSet)) {
+            await window.kappleBridge?.lastfmSetCredentials({ apiKey: LASTFM_API_KEY, secret: LASTFM_API_SECRET }).catch(() => {});
+            Object.assign(lf, { apiKey: LASTFM_API_KEY, secretSet: true, configured: true });
+        }
+
+        const lfVal = document.createElement('div');
+        lfVal.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        const lfConnected = () => {
+            lfVal.innerHTML = '';
+            lfVal.appendChild(statusVal(lf.username || 'connected', true));
+            const disc = makeBtn('Disconnect');
+            disc.onclick = async () => { await window.kappleBridge?.lastfmDisconnect(); _lastfmConnected = false; openSettings(); };
+            lfVal.appendChild(disc);
+        };
+        const lfDisconnected = () => {
+            lfVal.innerHTML = '';
+            const connect = makeBtn('Connect');
+            connect.onclick = async () => {
+                const r = await window.kappleBridge?.lastfmAuth();
+                if (r?.error) { connect.textContent = 'Error — retry'; return; }
+                connect.textContent = 'Finish connecting';
+                connect.onclick = async () => {
+                    const s = await window.kappleBridge?.lastfmSession(r.token);
+                    if (s?.username) { _lastfmConnected = true; lf.username = s.username; lfConnected(); }
+                    else { connect.textContent = 'Approve in the window, then retry'; }
+                };
+            };
+            lfVal.appendChild(connect);
+        };
+        (lf.connected ? lfConnected : lfDisconnected)();
+        body.appendChild(makeRow('Account', lfVal, 'Log in and authorize Kapple Music in the in-app Last.fm window', false));
+
+        // ── ListenBrainz ─────────────────────────────────────────────────────
+        body.appendChild(_scrobbleSubhead('ListenBrainz'));
+        const lb = await window.kappleBridge?.lbStatus().catch(() => null) ?? {};
+        const lbCard = document.createElement('div');
+        lbCard.style.cssText = FF +
+            'display:flex;flex-direction:column;margin:4px 0 8px;' +
+            'border-radius:8px;border:0.5px solid rgba(255,255,255,0.12);overflow:hidden;';
+        const lbInner = document.createElement('div');
+        lbInner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;' +
+            'padding:8px 12px;background:rgba(255,255,255,0.04);';
+        const lbLabel = document.createElement('span');
+        lbLabel.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);flex:0 0 auto;margin-right:10px;';
+        lbLabel.textContent = 'Account';
+        const lbRight = document.createElement('div');
+        lbRight.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1;';
+        lbInner.append(lbLabel, lbRight);
+        lbCard.appendChild(lbInner);
+        body.appendChild(lbCard);
+        body.appendChild(_scrobbleNote(
+            'Paste your token from <a href="https://listenbrainz.org/settings/">listenbrainz.org/settings</a> ' +
+            '(the "User token" field). No app registration needed.'));
+
+        const lbRenderConnected = () => {
+            lbRight.innerHTML = '';
+            lbRight.appendChild(statusVal(lb.username || 'connected', true));
+            const disc = makeBtn('Disconnect');
+            disc.onclick = async () => { await window.kappleBridge?.lbDisconnect(); _lbConnected = false; openSettings(); };
+            lbRight.appendChild(disc);
+        };
+        const lbRenderInput = () => {
+            lbRight.innerHTML = '';
+            const lbTokenInput = makeInput('password', 'User token');
+            lbTokenInput.style.cssText = FF +
+                'flex:1;background:transparent;border:none;outline:none;padding:4px 0;' +
+                'font-size:13px;color:rgba(255,255,255,0.85);';
+            lbTokenInput.style.removeProperty('width');
+            const lbConnBtn = makeBtn('Connect');
+            lbConnBtn.onclick = async () => {
+                const tok = lbTokenInput.value.trim();
+                if (!tok) return;
+                lbConnBtn.textContent = '…';
+                lbConnBtn.disabled = true;
+                await window.kappleBridge?.lbSetToken(tok);
+                const s = await window.kappleBridge?.lbStatus();
+                if (s?.connected) { _lbConnected = true; lb.username = s.username; lb.connected = true; lbRenderConnected(); }
+                else { lbConnBtn.textContent = 'Invalid'; lbConnBtn.disabled = false; }
+            };
+            lbRight.append(lbTokenInput, lbConnBtn);
+        };
+        if (lb.connected) lbRenderConnected(); else lbRenderInput();
+
+        return { wrap };
+    }
+
+    // Subheading divider inside a section body.
+    function _scrobbleSubhead(text) {
+        const h = document.createElement('div');
+        h.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;color:rgba(255,255,255,0.35);' +
+            'padding:14px 0 4px;text-transform:uppercase;';
+        h.textContent = text;
+        return h;
+    }
+
+    async function _buildHistorySection() {
+        const { wrap, body: histBody } = makeSection('History');
+        const histEnabledRaw = await window.kappleBridge?.storeRead('historyEnabled').catch(() => null);
+        const histIsEnabled = histEnabledRaw === 'true' || histEnabledRaw === true;
+        const histToggle = _kappleIOSToggle(histIsEnabled, async (v) => {
+            _histEnabled = v;
+            await window.kappleBridge?.storeWrite('historyEnabled', String(v)).catch(() => {});
+            _histInject();
+        });
+        histBody.appendChild(makeRow('Show in Up Next panel', histToggle, 'Display recently played tracks above the queue', false));
+        const histClearRow = document.createElement('div');
+        histClearRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
+        const histClearBtn = makeBtn('Clear History');
+        histClearBtn.onclick = () => { _histClear(); openSettings(); };
+        histClearRow.appendChild(histClearBtn);
+        histBody.appendChild(histClearRow);
+        return wrap;
+    }
+
+    async function _buildLibrarySection() {
+        const { wrap, body: libBody } = makeSection('Library');
+        const libStatus = await fetch(`${ENGINE}/api/v1/library/status`).then(r => r.json()).catch(() => ({}));
+        const libSongs = libStatus.songs ?? 0;
+        const libPl    = libStatus.playlists ?? 0;
+        const libAt    = libStatus.syncedAt ? new Date(libStatus.syncedAt) : null;
+        const libAtStr = libAt && libAt.getFullYear() > 2000
+            ? libAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+            : 'Never';
+        const libStatEl = document.createElement('span');
+        libStatEl.style.cssText = FF + 'color:rgba(255,255,255,0.45);font-size:11px;';
+        libStatEl.textContent = libSongs > 0 ? `${libSongs} songs · ${libPl} playlists · synced ${libAtStr}` : 'Not synced';
+        libBody.appendChild(makeRow('Local library cache', libStatEl, 'Syncs your songs and playlists for instant queue-building', false));
+        const libSyncRow = document.createElement('div');
+        libSyncRow.style.cssText = 'padding:10px 0;border-top:0.5px solid rgba(255,255,255,0.07);display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+        const libSyncBtn = makeBtn('Sync Now');
+        const libSyncMsg = document.createElement('span');
+        libSyncMsg.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);flex:1;';
+        libSyncBtn.onclick = async () => {
+            libSyncBtn.disabled = true;
+            libSyncBtn.textContent = 'Syncing…';
+            libSyncMsg.textContent = 'Fetching songs…';
+            try {
+                const result = await window._syncLibraryViaJS((count, phase) => {
+                    if (typeof phase === 'string' && phase.startsWith('tracks:')) {
+                        libSyncMsg.textContent = `Playlist tracks: ${phase.slice(7)}`;
+                    } else if (phase === 'playlists') {
+                        libSyncMsg.textContent = `Songs done (${count}). Fetching playlists…`;
+                    } else {
+                        libSyncMsg.textContent = `Songs: ${count}…`;
+                    }
+                });
+                libSyncMsg.textContent = `Done — ${result.songs} songs, ${result.playlists} playlists`;
+                libStatEl.textContent = `${result.songs} songs · ${result.playlists} playlists · synced just now`;
+                libSyncBtn.textContent = 'Sync Now';
+                libSyncBtn.disabled = false;
+            } catch (e) {
+                libSyncMsg.textContent = 'Error: ' + (e.message || String(e));
+                libSyncBtn.textContent = 'Sync Now';
+                libSyncBtn.disabled = false;
+            }
+        };
+        libSyncRow.append(libSyncBtn, libSyncMsg);
+        libBody.appendChild(libSyncRow);
+        return wrap;
+    }
+
+    function _buildUpdatesSection() {
+        const { wrap, body } = makeSection('Updates');
+        const ver = window.kappleBridge?.appVersion;
+        const verEl = document.createElement('span');
+        verEl.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);font-family:ui-monospace,monospace;';
+        verEl.textContent = ver ? `v${ver}` : 'Desktop Client';
+        body.appendChild(makeRow('Version', verEl, 'Kapple Music desktop client', false));
+
+        const row = document.createElement('div');
+        row.style.cssText = 'padding:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+        const btn = makeBtn('Check for Updates');
+        const msg = document.createElement('span');
+        msg.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);flex:1;';
+
+        function renderStatus(st) {
+            if (st?.ready) {
+                msg.textContent = `v${st.latestVersion || st.version} is downloaded and ready to apply.`;
+                btn.textContent = 'Restart to Apply';
+                btn.disabled = false;
+                btn.onclick = () => {
+                    btn.disabled = true;
+                    btn.textContent = 'Restarting…';
+                    window.kappleBridge?.updaterApply?.();
+                };
+            } else if (st?.downloading || st?.status === 'downloading') {
+                msg.textContent = `Downloading v${st.latestVersion || st.version} in background (${st.percent || 0}%)…`;
+                btn.textContent = 'Downloading…';
+                btn.disabled = true;
+            } else if (st?.status === 'error') {
+                msg.textContent = `Update failed${st.error ? `: ${st.error}` : '.'}`;
+                btn.textContent = 'Retry';
+                btn.disabled = false;
+                btn.onclick = () => {
+                    btn.disabled = true;
+                    btn.textContent = 'Downloading…';
+                    window.kappleBridge?.updaterDownload?.().then(res => {
+                        if (res) renderStatus(res);
+                    }).catch(() => {});
+                };
+            } else if (st?.isDev && st?.hasUpdate) {
+                msg.textContent = `New release v${st.latestVersion} available on GitHub.`;
+                btn.textContent = 'View Release';
+                btn.disabled = false;
+                btn.onclick = () => window.kappleBridge?.updaterApply?.();
+            } else if (st?.hasUpdate) {
+                msg.textContent = `New release v${st.latestVersion} available.`;
+                btn.textContent = 'Update Now';
+                btn.disabled = false;
+                btn.onclick = () => {
+                    btn.disabled = true;
+                    btn.textContent = 'Downloading…';
+                    window.kappleBridge?.updaterDownload?.().then(res => {
+                        if (res) renderStatus(res);
+                    }).catch(() => {});
+                };
+            }
+        }
+
+        const dlg = getDialog();
+        dlg._unsubUpdateStatus?.();
+        const unsub = window.kappleBridge?.onUpdateStatus?.(st => renderStatus(st)) || null;
+        dlg._unsubUpdateStatus = unsub;
+        if (unsub) {
+            dlg.addEventListener('close', () => {
+                if (dlg._unsubUpdateStatus === unsub) dlg._unsubUpdateStatus = null;
+                unsub();
+            }, { once: true });
+        }
+        window.kappleBridge?.updaterCheck?.(false).then(st => {
+            if (st?.hasUpdate || st?.ready || st?.downloading || st?.status === 'error') renderStatus(st);
+        }).catch(() => {});
+
+        btn.onclick = async () => {
+            btn.disabled = true;
+            btn.textContent = 'Checking…';
+            msg.textContent = 'Checking GitHub releases…';
+            try {
+                const info = await window.kappleBridge?.updaterCheck?.(true);
+                if (info?.ready || info?.downloading || info?.status === 'downloading' || info?.hasUpdate) {
+                    renderStatus(info);
+                } else if (info?.error) {
+                    msg.textContent = `Check failed: ${info.error}`;
+                    btn.textContent = 'Check for Updates';
+                    btn.disabled = false;
+                } else {
+                    msg.textContent = 'Kapple Music is up to date.';
+                    btn.textContent = 'Check for Updates';
+                    btn.disabled = false;
+                }
+            } catch (err) {
+                msg.textContent = `Error: ${err.message || String(err)}`;
+                btn.textContent = 'Check for Updates';
+                btn.disabled = false;
+            }
+        };
+
+        row.append(btn, msg);
+        body.appendChild(row);
+        return wrap;
+    }
+
+    // ── Settings data pre-loader ───────────────────────────────────────────
+    // Fetches DRM, tools and prefs in the background so they are ready before
+    // the user clicks the cog.  openSettings() consumes the cached promise
+    // (resolves immediately if data already arrived) then kicks off the next
+    // warm cycle so reopens are equally fast.
+    let _settingsPreload = null;
+    function _warmSettingsCache() {
+        _settingsPreload = Promise.all([
+            fetchDRM().catch(() => ({ state: {}, capabilities: {}, backend: {} })),
+            fetch(`${ENGINE}/api/v1/tools`).then(r => r.json()).catch(() => ({})),
+            window.kappleBridge.getPrefs().catch(() => ({})),
+            fetch(`${ENGINE}/api/v1/capabilities`).then(r => r.json()).catch(() => ({})),
+        ]);
+        return _settingsPreload;
+    }
+    // Start warming shortly after page load so it doesn't race with critical
+    // startup work, but is ready well before anyone can click the cog.
+    setTimeout(_warmSettingsCache, 600);
+
+    // ── Open settings — anchored to the account button ─────────────────────
+    // Generation counter: each openSettings() call gets a unique ID.
+    // After each await, stale callers (whose ID was superseded by a newer call)
+    // bail out — preventing concurrent renders from appending duplicate sections.
+    let _settingsGen = 0;
+    async function openSettings() {
+        const myGen = ++_settingsGen;
+        const dlg = getDialog();
+        dlg.innerHTML = '';
+
+        const closeBtn = document.createElement('button');
+        closeBtn.id = 'kapple-settings-close';
+        closeBtn.textContent = '✕';
+        closeBtn.style.cssText = FF +
+            'background:rgba(30,30,32,0.85);border:0.5px solid rgba(255,255,255,0.13);border-radius:50%;' +
+            'width:26px;height:26px;cursor:pointer;color:rgba(255,255,255,0.6);font-size:12px;' +
+            'display:flex;align-items:center;justify-content:center;margin-top:16px;' +
+            'backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:background 0.15s,color 0.15s;';
+        closeBtn.onmouseenter = () => { closeBtn.style.background = 'rgba(255,255,255,0.14)'; closeBtn.style.color = '#fff'; };
+        closeBtn.onmouseleave = () => { closeBtn.style.background = 'rgba(30,30,32,0.85)'; closeBtn.style.color = 'rgba(255,255,255,0.6)'; };
+        closeBtn.onclick = closeSettings;
+        dlg.appendChild(closeBtn);
+
+        const titleBar = document.createElement('div');
+        titleBar.style.cssText = 'display:flex;align-items:center;gap:10px;padding:4px 0 4px;margin-top:-26px;';
+        const title = document.createElement('h1');
+        title.textContent = 'Kapple Music Settings';
+        title.style.cssText = FF + 'font-size:17px;font-weight:700;letter-spacing:-0.3px;margin:0;color:rgba(255,255,255,0.95);';
+        const savedBadge = document.createElement('span');
+        savedBadge.style.cssText = FF + 'font-size:10px;color:#30d158;opacity:0;transition:opacity 0.3s;flex-shrink:0;';
+        savedBadge.textContent = '✓ Saved';
+        let _savedTimer = null;
+        titleBar.append(title, savedBadge);
+        dlg.appendChild(titleBar);
+
+        const _bridge = window.kappleBridge;
+        if (_bridge._settingsRestore) _bridge._settingsRestore();
+        const _realSetTweak = _bridge.setTweak.bind(_bridge);
+        const _restoreProxy = () => { _bridge.setTweak = _realSetTweak; _bridge._settingsRestore = null; };
+        _bridge._settingsRestore = _restoreProxy;
+        _bridge.setTweak = (k, v) => {
+            _realSetTweak(k, v);
+            savedBadge.style.opacity = '1';
+            clearTimeout(_savedTimer);
+            _savedTimer = setTimeout(() => { savedBadge.style.opacity = '0'; }, 1400);
+        };
+        dlg.addEventListener('close', () => {
+            _restoreProxy();
+            // Re-warm for the next open now that prefs may have changed.
+            _warmSettingsCache();
+        }, { once: true });
+
+        // Show the dialog immediately — sections populate as data arrives.
+        if (!dlg.open) {
+            dlg.classList.remove('kapple-closing');
+            dlg.classList.add('kapple-opening');
+            dlg.showModal();
+            dlg.addEventListener('animationend', () => dlg.classList.remove('kapple-opening'), { once: true });
+        }
+
+        // Consume the pre-loaded cache (resolves instantly if already warm)
+        // then immediately start re-warming for the next open.
+        // Account state must be current: a warmed snapshot can precede a login or a session restore.
+        // Tools may come from the cache; authorization never does, and neither do preferences: a warmed copy
+        // predates everything saved since, so the sliders showed old values on reopening (a local IPC call is cheap).
+        const [drm, [, tools], prefs] = await Promise.all([
+            fetchDRM().catch(() => ({ state: {}, capabilities: {}, backend: {} })),
+            _settingsPreload ?? _warmSettingsCache(),
+            window.kappleBridge.getPrefs().catch(() => ({})),
+        ]);
+        _warmSettingsCache(); // refresh in background while sections render
+        if (myGen !== _settingsGen) { _restoreProxy(); return; }
+
+        // DRM signed in = CBCS decryption is live (required for lossless/hi-res).
+        const drmSignedIn = accountSignedIn(drm); // one definition, shared with the status poll below
+        // False for a build with no DRM layer: the session can never become ready, so lossless is not merely "later".
+        // An older engine does not say, and counts as available.
+        const drmAvailable = drm?.available !== false;
+
+        // Build all async sections in parallel now that we have prefs.
+        const [themeWrap, cacheWrap, { wrap: playbackWrap }, scrobbleWrap, historyWrap, libraryWrap] = await Promise.all([
+            _buildThemeSection(prefs),
+            _buildCacheSection(),
+            _buildPlaybackSection(prefs),
+            _buildScrobbleSection().then(r => r.wrap),
+            _buildHistorySection(),
+            _buildLibrarySection(),
+        ]);
+        if (myGen !== _settingsGen) { _restoreProxy(); return; }
+
+        dlg.appendChild(buildAccountSection(drm, openSettings));
+        dlg.appendChild(_buildUpdatesSection());
+        dlg.appendChild(_buildEngineStatusSection(drm));
+        dlg.appendChild(_buildDisplaySection(prefs));
+        dlg.appendChild(themeWrap);
+        const { wrap: audioWrap, onLosslessChange } = _buildAudioSection(prefs, drmSignedIn, drmAvailable);
+        dlg.appendChild(audioWrap);
+        dlg.appendChild(cacheWrap);
+        const { wrap: dlWrap, applyLossless: applyDlLossless } = _buildDownloadsSection(prefs, tools, drmSignedIn, drmAvailable);
+        dlg.appendChild(dlWrap);
+        // Wire lossless toggle → downloads quality row.
+        onLosslessChange(applyDlLossless);
+        dlg.appendChild(playbackWrap);
+        dlg.appendChild(_buildShortcutsSection().wrap);
+        dlg.appendChild(_buildLinksSection().wrap);
+        dlg.appendChild(scrobbleWrap);
+        dlg.appendChild(historyWrap);
+        dlg.appendChild(libraryWrap);
+    }
+
+    // ── Settings cog + downloads button next to account row ───────────────
+    // Apple SF Symbols–style gearshape.fill — 8-tooth gear with circular centre hole
+    const COG_SVG = `<svg viewBox="0 0 24 24" fill="currentColor" width="100%" height="100%" style="display:block;padding:17%"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.05-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.63-.07.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.04.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.03-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>`;
+    // Apple Music Android ic_swipe_download — bold solid downward arrow
+    const DOWNLOAD_SVG = `<svg viewBox="0 0 24 24" fill="currentColor" width="100%" height="100%" style="display:block;padding:19%"><path d="M11.9952,21.1159C12.3277,21.1159 12.6697,20.9829 12.8977,20.7359L19.12,14.5136C19.3765,14.2571 19.5,13.9531 19.5,13.6396C19.5,12.9462 19.006,12.4522 18.341,12.4522C17.9801,12.4522 17.6856,12.6042 17.4671,12.8322L15.3011,14.9791L13.1352,17.4395L13.2112,15.3781L13.2112,4.254C13.2112,3.5035 12.7172,3 11.9952,3C11.2733,3 10.7793,3.5035 10.7793,4.254L10.7793,15.3781L10.8648,17.4395L8.6894,14.9791L6.5329,12.8322C6.3049,12.6042 6.0199,12.4522 5.659,12.4522C4.994,12.4522 4.5,12.9462 4.5,13.6396C4.5,13.9531 4.6235,14.2571 4.88,14.5136L11.0928,20.7359C11.3303,20.9829 11.6628,21.1159 11.9952,21.1159Z"/></svg>`;
+    // Mini-player / PiP glyph — window with an inset panel bottom-right.
+    const MINI_SVG = `<svg viewBox="0 0 14 11" fill="none" stroke="currentColor" width="100%" height="100%" style="display:block;padding:25% 22%;box-sizing:border-box"><rect x="0.75" y="0.75" width="12.5" height="9.5" rx="1.75" style="stroke-width:1;fill:none"/><rect x="7" y="5.5" width="6" height="4" rx="1" style="fill:currentColor;stroke:none"/></svg>`;
+    function findAccountRow() {
+        // account-menu is confirmed via vision-glass.js selectors.
+        const nav = document.querySelector('nav.navigation') || document.querySelector('nav');
+        if (!nav) return null;
+        return (
+            nav.querySelector('[class*="account-menu"]') ||
+            nav.querySelector('[class*="account"]') ||
+            nav.querySelector('[class*="Account"]') ||
+            nav.querySelector('[aria-haspopup="true"]') ||
+            nav.querySelector('[aria-haspopup="menu"]') ||
+            nav.querySelector('[aria-label*="ccount"]') ||
+            // Last-resort: bottom-most li containing an img (profile photo)
+            [...nav.querySelectorAll('li')].reverse().find(li => li.querySelector('img')) ||
+            null
+        );
+    }
+
+    // Buttons live in nav.navigation directly (same as vision-glass #kapple-nav-buttons)
+    // so they're never clipped by account-menu's own overflow/stacking context.
+    const _szN = 28;
+    let _cogResizeObs = null;
+
+    function mountSettingsCog() {
+        const accountRow = findAccountRow();
+        const nav = document.querySelector('nav.navigation') || document.querySelector('nav');
+        if (!accountRow || !nav) return;
+
+        let cog = document.getElementById('kapple-settings-cog');
+        let dlBtn = document.getElementById('kapple-downloads-btn');
+        let miniBtn = document.getElementById('kapple-miniplayer-btn');
+
+        if (!cog) {
+            cog = document.createElement('button');
+            cog.id = 'kapple-settings-cog';
+            cog.title = 'Kapple Music Settings';
+            cog.innerHTML = COG_SVG;
+            _styleNavBtn(cog);
+            cog.onclick = (e) => { e.stopPropagation(); openSettings(); };
+            nav.appendChild(cog);
+        }
+        if (!dlBtn) {
+            dlBtn = document.createElement('button');
+            dlBtn.id = 'kapple-downloads-btn';
+            dlBtn.title = 'Downloads';
+            dlBtn.innerHTML = DOWNLOAD_SVG;
+            _styleNavBtn(dlBtn);
+            dlBtn.onclick = (e) => { e.stopPropagation(); window.__kappleToggleDownloads?.(); };
+            nav.appendChild(dlBtn);
+        }
+        if (!miniBtn) {
+            miniBtn = document.createElement('button');
+            miniBtn.id = 'kapple-miniplayer-btn';
+            miniBtn.title = 'Mini Player';
+            miniBtn.setAttribute('aria-label', 'Mini Player');
+            miniBtn.innerHTML = MINI_SVG;
+            _styleNavBtn(miniBtn);
+            miniBtn.onclick = (e) => { e.stopPropagation(); window.kappleBridge?.toggleMiniPlayer?.(); };
+            nav.appendChild(miniBtn);
+        }
+        _positionCogButtons(nav, accountRow, cog, dlBtn, miniBtn);
+
+        if (!_cogResizeObs) {
+            _cogResizeObs = new ResizeObserver(() => {
+                const row = findAccountRow();
+                const n   = document.querySelector('nav.navigation') || document.querySelector('nav');
+                const c   = document.getElementById('kapple-settings-cog');
+                const d   = document.getElementById('kapple-downloads-btn');
+                const m   = document.getElementById('kapple-miniplayer-btn');
+                if (row && n && c && d && m) _positionCogButtons(n, row, c, d, m);
+            });
+            _cogResizeObs.observe(nav);
+        }
+    }
+
+    function _styleNavBtn(btn) {
+        const sz = _szN + 'px';
+        btn.style.cssText = [
+            'position:absolute',
+            `width:${sz}`,
+            `height:${sz}`,
+            'border-radius:50%',
+            'border:none',
+            'background:rgba(255,255,255,0.10)',
+            'color:rgba(255,255,255,0.55)',
+            'cursor:pointer',
+            'display:flex',
+            'align-items:center',
+            'justify-content:center',
+            'transition:background 0.15s,color 0.15s',
+            '-webkit-app-region:no-drag',
+            'flex-shrink:0',
+            'box-sizing:border-box',
+            'z-index:200',
+        ].join(';');
+        btn.onmouseenter = () => { btn.style.background = 'rgba(255,255,255,0.20)'; btn.style.color = 'rgba(255,255,255,0.9)'; };
+        btn.onmouseleave = () => { btn.style.background = 'rgba(255,255,255,0.10)'; btn.style.color = 'rgba(255,255,255,0.55)'; };
+    }
+
+    function _positionCogButtons(nav, accountRow, cog, dlBtn, miniBtn) {
+        const navRect = nav.getBoundingClientRect();
+        const rowRect = accountRow.getBoundingClientRect();
+        if (!navRect.height || !rowRect.height) return;
+        const top = rowRect.top - navRect.top + (rowRect.height - _szN) / 2;
+        const gap = 8;
+        cog.style.top   = `${top}px`;
+        cog.style.right = '10px';
+        dlBtn.style.top   = `${top}px`;
+        dlBtn.style.right = `${10 + _szN + gap}px`;
+        miniBtn.style.top   = `${top}px`;
+        miniBtn.style.right = `${10 + 2 * (_szN + gap)}px`;
+    }
+
+    // Watch the entire document so the cog re-mounts after SPA navigation
+    // replaces the sidebar (observing only parent misses parent-level removals).
+    watchDomSettled(() => {
+        if (findAccountRow()) mountSettingsCog();
+    });
+
+    window.__kappleOpenEngineSettings = openSettings;
+
+    // Kill gradient/vignette overlay elements that CSS selectors miss
+})();
+
+// ── Downloads: context menu injection + panel + export API ────────────────────
+(function initKappleDownloads() {
+    // ── SVG icon injection — direct DOM + per-container observer ─────────────
+    // Never mutate button title/text (breaks Glimmer's VDOM reconciliation).
+    // Instead: inject our <svg> as a sibling inside the icon container, hide
+    // Apple's native svg via inline style, and re-inject immediately if Glimmer
+    // blows our node away.  CSS handles the "Copy Embed Code → Download" rename
+    // via ::before so the real title attribute stays untouched.
+
+    const PIN_PATH   = 'M12.219,22.208C12.281,22.208 12.361,22.137 12.46,21.994C12.558,21.851 12.658,21.664 12.758,21.432C12.859,21.199 12.943,20.945 13.012,20.668C13.08,20.391 13.115,20.119 13.115,19.853L13.115,15.075L11.32,15.075L11.32,19.853C11.32,20.119 11.353,20.391 11.421,20.668C11.489,20.945 11.573,21.199 11.674,21.432C11.776,21.664 11.876,21.851 11.975,21.994C12.073,22.137 12.155,22.208 12.219,22.208ZM6.926,15.874L17.506,15.874C17.919,15.874 18.249,15.753 18.496,15.512C18.744,15.271 18.868,14.951 18.868,14.553C18.868,13.91 18.7,13.287 18.364,12.684C18.028,12.082 17.558,11.543 16.953,11.067C16.349,10.59 15.644,10.211 14.838,9.93C14.032,9.649 13.159,9.508 12.219,9.508C11.278,9.508 10.405,9.649 9.597,9.93C8.789,10.211 8.084,10.59 7.481,11.067C6.878,11.543 6.408,12.082 6.07,12.684C5.733,13.287 5.564,13.91 5.564,14.553C5.564,14.951 5.689,15.271 5.938,15.512C6.187,15.753 6.517,15.874 6.926,15.874ZM7.35,14.334C7.202,14.334 7.141,14.248 7.167,14.078C7.22,13.709 7.379,13.342 7.644,12.978C7.909,12.613 8.264,12.282 8.709,11.985C9.153,11.687 9.671,11.449 10.264,11.27C10.856,11.091 11.508,11.001 12.219,11.001C12.926,11.001 13.576,11.091 14.169,11.27C14.762,11.449 15.281,11.687 15.724,11.985C16.168,12.282 16.523,12.613 16.789,12.978C17.055,13.342 17.214,13.709 17.267,14.078C17.293,14.248 17.231,14.334 17.082,14.334L7.35,14.334ZM6.621,3.2C6.621,3.503 6.737,3.802 6.97,4.097C7.109,4.28 7.304,4.483 7.556,4.707C7.808,4.93 8.096,5.163 8.418,5.406C8.741,5.648 9.082,5.89 9.441,6.131L9.129,10.756L10.749,10.756L11.064,5.425C11.071,5.278 11.021,5.176 10.912,5.118C10.66,4.985 10.424,4.852 10.202,4.718C9.981,4.583 9.783,4.456 9.607,4.335C9.431,4.215 9.284,4.107 9.166,4.013C9.048,3.918 8.965,3.847 8.919,3.799C8.884,3.754 8.875,3.716 8.893,3.684C8.911,3.651 8.941,3.635 8.984,3.635L15.45,3.635C15.491,3.635 15.52,3.651 15.538,3.684C15.556,3.716 15.549,3.754 15.515,3.799C15.467,3.847 15.385,3.918 15.269,4.013C15.152,4.107 15.006,4.215 14.83,4.335C14.654,4.456 14.456,4.583 14.233,4.718C14.011,4.852 13.773,4.985 13.519,5.118C13.413,5.176 13.365,5.278 13.376,5.425L13.683,10.756L15.305,10.756L14.99,6.131C15.351,5.89 15.694,5.648 16.019,5.406C16.343,5.163 16.63,4.93 16.88,4.707C17.129,4.483 17.323,4.28 17.461,4.097C17.698,3.802 17.817,3.503 17.817,3.2C17.817,2.907 17.714,2.665 17.507,2.474C17.301,2.282 17.036,2.186 16.711,2.186L7.726,2.186C7.398,2.186 7.131,2.282 6.927,2.474C6.723,2.665 6.621,2.907 6.621,3.2Z';
+    const TRASH_PATH = 'M16.4187,22.4626C17.571,22.4626 18.2679,21.8214 18.3144,20.6691L18.9091,7.0924L20.303,7.0924C20.684,7.0924 21,6.7672 21,6.3862C21,6.0052 20.684,5.6892 20.303,5.6892L16.1585,5.6892L16.1585,4.2674C16.1585,2.8642 15.2385,2 13.7517,2L10.2297,2C8.7429,2 7.8229,2.8642 7.8229,4.2674L7.8229,5.6892L3.697,5.6892C3.3252,5.6892 3,6.0052 3,6.3862C3,6.7765 3.3252,7.0924 3.697,7.0924L5.1002,7.0924L5.6949,20.6691C5.7414,21.8214 6.4383,22.4626 7.5813,22.4626L16.4187,22.4626ZM14.4858,5.6892L9.5049,5.6892L9.5049,4.3604C9.5049,3.8957 9.8301,3.5798 10.332,3.5798L13.6588,3.5798C14.1606,3.5798 14.4858,3.8957 14.4858,4.3604L14.4858,5.6892ZM9.0589,19.8049C8.7243,19.8049 8.492,19.5911 8.4827,19.2566L8.1946,9.1368C8.1853,8.8116 8.4177,8.5885 8.7801,8.5885C9.1053,8.5885 9.3469,8.8023 9.3562,9.1275L9.635,19.2566C9.6443,19.5818 9.412,19.8049 9.0589,19.8049ZM12.0046,19.8049C11.6515,19.8049 11.4006,19.5818 11.4006,19.2566L11.4006,9.1368C11.4006,8.8116 11.6515,8.5885 12.0046,8.5885C12.3578,8.5885 12.5994,8.8116 12.5994,9.1368L12.5994,19.2566C12.5994,19.5818 12.3578,19.8049 12.0046,19.8049ZM14.9411,19.8049C14.588,19.8049 14.3557,19.5818 14.365,19.2566L14.6438,9.1368C14.6531,8.8023 14.8947,8.5885 15.2199,8.5885C15.5731,8.5885 15.8147,8.8116 15.8054,9.1368L15.5173,19.2566C15.508,19.5911 15.2757,19.8049 14.9411,19.8049Z';
+    const DL_PATH    = 'M11.9952,21.1159C12.3277,21.1159 12.6697,20.9829 12.8977,20.7359L19.12,14.5136C19.3765,14.2571 19.5,13.9531 19.5,13.6396C19.5,12.9462 19.006,12.4522 18.341,12.4522C17.9801,12.4522 17.6856,12.6042 17.4671,12.8322L15.3011,14.9791L13.1352,17.4395L13.2112,15.3781L13.2112,4.254C13.2112,3.5035 12.7172,3 11.9952,3C11.2733,3 10.7793,3.5035 10.7793,4.254L10.7793,15.3781L10.8648,17.4395L8.6894,14.9791L6.5329,12.8322C6.3049,12.6042 6.0199,12.4522 5.659,12.4522C4.994,12.4522 4.5,12.9462 4.5,13.6396C4.5,13.9531 4.6235,14.2571 4.88,14.5136L11.0928,20.7359C11.3303,20.9829 11.6628,21.1159 11.9952,21.1159Z';
+
+    // Build inline SVG strings (no URL-encoding needed — straight DOM injection).
+    const mkSvg = (path, transform) => {
+        const inner = transform ? `<g transform="${transform}"><path d="${path}"/></g>` : `<path d="${path}"/>`;
+        return `<svg viewBox="0 0 24 24" fill="white" xmlns="http://www.w3.org/2000/svg" width="16" height="16" style="display:block;flex-shrink:0">${inner}</svg>`;
+    };
+    const _PIN  = mkSvg(PIN_PATH,   'rotate(-45 12 12)');
+    const _TRASH = mkSvg(TRASH_PATH, '');
+    const ICON_SVG = {
+        'Pin Album':             _PIN,
+        'Unpin Album':           _PIN,
+        'Pin Music Video':       _PIN,
+        'Unpin Music Video':     _PIN,
+        'Pin Song':              _PIN,
+        'Unpin Song':            _PIN,
+        'Pin Playlist':          _PIN,
+        'Unpin Playlist':        _PIN,
+        'Delete from Library':   _TRASH,
+        'Remove from Library':   _TRASH,
+        'Copy Embed Code':       mkSvg(DL_PATH, ''),
+    };
+
+    // One-time CSS: hides Apple's native SVGs and renames "Copy Embed Code".
+    // All hiding is CSS-only so we never touch Glimmer-managed element styles
+    // (inline style mutations on Glimmer nodes trigger its reconciler and can
+    // drop orphan <li> nodes into the menu list).
+    ;(function injectContextMenuCSS() {
+        if (document.getElementById('kapple-ctx-icons')) return;
+        // Build FULL selectors (including descendant) inside the map — joining
+        // comma-separated parent-only selectors then appending a descendant
+        // suffix only attaches it to the last item, making earlier items match
+        // the bare li and get the rule applied to the entire row.
+        const li = t => `li.contextual-menu-item:has(button[title='${t}'])`;
+        const con = t => `${li(t)} .contextual-menu-item__icon-container`;
+        const svg = t => `${con(t)} > svg`;
+
+        const PIN_TITLES   = ['Pin Album','Unpin Album','Pin Music Video','Unpin Music Video','Pin Song','Unpin Song','Pin Playlist','Unpin Playlist'];
+        const TRASH_TITLES = ['Delete from Library','Remove from Library'];
+        const EMBED_TITLE  = 'Copy Embed Code';
+
+        const ALL_CON = [...PIN_TITLES, ...TRASH_TITLES, EMBED_TITLE].map(con).join(',\n');
+        const ALL_SVG = [...PIN_TITLES, ...TRASH_TITLES, EMBED_TITLE].map(svg).join(',\n');
+        const EMBED_LI  = li(EMBED_TITLE);
+
+        const s = document.createElement('style');
+        s.id = 'kapple-ctx-icons';
+        s.textContent = `
+/* position:relative so our absolute span is clipped to the container */
+${ALL_CON} { position:relative !important; }
+
+/* hide Apple's SVG via CSS — never touch inline styles on Glimmer elements */
+${ALL_SVG} { opacity:0 !important; }
+
+/* rename "Copy Embed Code" → "Download" purely via CSS */
+${EMBED_LI} .contextual-menu-item__option-text { font-size:0 !important; }
+${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; font-size:13px !important; }`;
+        document.head.appendChild(s);
+    })();
+
+    // Inject our SVG into one icon container and set up a guard observer that
+    // re-injects the moment Glimmer replaces the container's children.
+    // We NEVER mutate Apple's existing elements — CSS handles hiding the native SVG.
+    function _armContainer(container, svgHtml) {
+        if (container._kappleArmed) return;
+        container._kappleArmed = true;
+
+        const inject = () => {
+            if (container.querySelector('[data-kapple]')) return;
+            const span = document.createElement('span');
+            span.setAttribute('data-kapple', '1');
+            span.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+            span.innerHTML = svgHtml;
+            container.appendChild(span);
+        };
+
+        inject();
+
+        // Re-inject after every Glimmer reconciliation pass on this container.
+        const obs = new MutationObserver(() => {
+            obs.disconnect();
+            inject();
+            obs.observe(container, { childList: true, subtree: true });
+        });
+        obs.observe(container, { childList: true, subtree: true });
+    }
+
+    // Walk every button in `menu` and arm matching icon containers.
+    function injectMenuIcons(menu) {
+        if (!menu) return;
+        menu.querySelectorAll('button').forEach(btn => {
+            const title = btn.title
+                || btn.querySelector('.contextual-menu-item__option-text')?.textContent?.trim()
+                || '';
+            const svgHtml = ICON_SVG[title];
+            if (!svgHtml) return;
+            // Container may be inside the button OR elsewhere in the same li.
+            const container = btn.querySelector('.contextual-menu-item__icon-container')
+                || btn.closest('li')?.querySelector('.contextual-menu-item__icon-container');
+            if (container) _armContainer(container, svgHtml);
+        });
+    }
+
+    // ── Capture contextmenu target for track resolution ────────────────────
+    // mousedown captures ⋯ button clicks (no contextmenu event); contextmenu
+    // covers right-click. Both update _ctxTarget before the menu opens.
+    // Guard: don't overwrite _ctxTarget when the click is inside amp-contextual-menu
+    // itself — that would replace the song element with the Download button.
+    let _ctxTarget = null;
+    document.addEventListener('mousedown', e => {
+        if (!e.target.closest('amp-contextual-menu')) _ctxTarget = e.target;
+    }, true);
+    document.addEventListener('contextmenu', e => { _ctxTarget = e.target; }, true);
+
+    function _parseAMHref(href) {
+        if (!href || !href.includes('music.apple.com')) return null;
+        const sfM = href.match(/\/([a-z]{2,3})\//);
+        const sf  = sfM?.[1] || 'us';
+        // Song in album: ?i=catalogId
+        const songM = href.match(/[?&]i=(\d+)/);
+        if (songM) return { type: 'song', id: songM[1], storefront: sf };
+        // Direct song page: /song/name/id
+        const songD = href.match(/\/song\/[^/?#]+\/(\d+)/);
+        if (songD) return { type: 'song', id: songD[1], storefront: sf };
+        // Music video: /music-video/name/id
+        const mvM = href.match(/\/music-video\/[^/?#]+\/(\d+)/);
+        if (mvM) return { type: 'video', id: mvM[1], storefront: sf };
+        // Playlist: /playlist/name/pl.xxx
+        const plM = href.match(/\/playlist\/[^/?#]+(\/pl\.[a-f0-9]+)/i);
+        if (plM) return { type: 'playlist', id: plM[1].slice(1), storefront: sf };
+        // Library playlist: /library/playlists/p.xxx  (user's personal playlists)
+        const libPlM = href.match(/\/library\/playlists\/(p\.[A-Za-z0-9]+)/);
+        if (libPlM) return { type: 'playlist', id: libPlM[1], storefront: sf, isLibrary: true };
+        // Album: /album/name/id
+        const albumM = href.match(/\/album\/[^/?#]+\/(\d+)/);
+        if (albumM) return { type: 'album', id: albumM[1], storefront: sf };
+        return null;
+    }
+
+    // Ask the open amp-contextual-menu for the authoritative URL by intercepting
+    // its "Copy Link" action before the clipboard write completes.
+    // Returns the URL string, or null if "Copy Link" isn't present or times out.
+    // This is more reliable than DOM walking because Apple's code already knows
+    // exactly which item was right-clicked, regardless of whether the row has an <a> tag.
+    function _resolveViaMenuLink(menuNode) {
+        return new Promise(resolve => {
+            const copyBtn = Array.from(menuNode.querySelectorAll('button')).find(b => {
+                const t = b.querySelector('.contextual-menu-item__option-text')?.textContent?.trim()
+                    || b.title || b.getAttribute('aria-label') || '';
+                return t === 'Copy Link';
+            });
+            if (!copyBtn) return resolve(null);
+
+            const orig = navigator.clipboard.writeText.bind(navigator.clipboard);
+            const timer = setTimeout(() => {
+                navigator.clipboard.writeText = orig;
+                resolve(null);
+            }, 1000);
+
+            navigator.clipboard.writeText = async text => {
+                clearTimeout(timer);
+                navigator.clipboard.writeText = orig;
+                resolve(text);
+                // Do NOT write to clipboard — this is an internal URL extraction,
+                // not a user-initiated copy. Reject so Apple's copied UI doesn't fire.
+                return Promise.reject(new DOMException('', 'NotAllowedError'));
+            };
+
+            copyBtn.click();
+        });
+    }
+
+    function resolveTrackInfo(target) {
+        // The ⋯ button and its catalog <a> are siblings, not ancestor/descendant.
+        // Walk up parent chain; at each level also search children for catalog links.
+        let el = target;
+        for (let i = 0; i < 25 && el && el !== document.body; i++) {
+            // Check the element itself
+            const directHref = el.href || el.getAttribute?.('href') || '';
+            if (directHref) {
+                const info = _parseAMHref(directHref);
+                if (info) return info;
+            }
+            // Search within this ancestor for any catalog link (catches sibling <a>)
+            const childLink = el.querySelector?.('a[href*="music.apple.com"]');
+            if (childLink) {
+                const info = _parseAMHref(childLink.href);
+                if (info) return info;
+            }
+            el = el.parentElement;
+        }
+        // Fallback: page URL (works when on an album/song detail page)
+        return _parseAMHref(location.href);
+    }
+
+    // Try to find metadata for an ID in the MusicKit queue/nowPlaying (synchronous).
+    function _mkMetaForId(id) {
+        try {
+            const mk = window.MusicKit?.getInstance?.();
+            const candidates = [mk?.nowPlayingItem, ...(mk?.queue?.items || [])].filter(Boolean);
+            for (const item of candidates) {
+                const pid = String(item.id || item.attributes?.playParams?.id || '');
+                if (pid === String(id)) {
+                    return {
+                        title:   item.attributes?.name        || '',
+                        artist:  item.attributes?.artistName  || '',
+                        artwork: item.attributes?.artwork?.url || '',
+                    };
+                }
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    async function prefetchHintMeta(info) {
+        const mkMeta = _mkMetaForId(info.id);
+        if (mkMeta && mkMeta.title)
+            return { title: mkMeta.title, artist: mkMeta.artist, artwork: mkMeta.artwork };
+        try {
+            const sf = encodeURIComponent(info.storefront || 'us');
+            const meta = await fetch(`${ENGINE}/api/v1/metadata/${info.id}?sf=${sf}`, {
+                signal: AbortSignal.timeout(6000),
+            }).then(r => r.ok ? r.json() : null).catch(() => null);
+            if (meta)
+                return { title: meta.title || '', artist: meta.artistName || '', artwork: meta.artworkUrl || '' };
+        } catch (_) {}
+        return { title: '', artist: '', artwork: '' };
+    }
+
+    function buildDownloadOptions(prefs) {
+        return {
+            EmbedArtwork:   prefs['embed-artwork']   !== false,
+            ArtworkSize:    parseInt(prefs['artwork-size'] || '3000', 10),
+            EmbedLyrics:    prefs['embed-lyrics']    !== false,
+            LrcType:        prefs['lyrics-type']     || 'lyrics',
+            LrcFormat:      prefs['lyrics-format']   || 'lrc',
+            SaveLrcSidecar: !!(prefs['save-lrc-sidecar']),
+            OverwritePolicy: prefs['download-overwrite'] || 'skip',
+            ConvertToFLAC:  !!(prefs['convert-to-flac']),
+            FFmpegPath:     prefs['ffmpeg-path'] || '',
+            KeepOriginal:   !!(prefs['keep-original']),
+            ExplicitChoice: prefs['explicit-enabled'] !== false ? (prefs['explicit-marker'] || '[E]') : '',
+            CleanChoice:    prefs['clean-enabled']              ? (prefs['clean-marker']    || '[C]') : '',
+            MasterChoice:   prefs['adm-enabled']    !== false   ? (prefs['adm-marker']      || '[M]') : '',
+        };
+    }
+
+    // ── Post a download job to the engine ─────────────────────────────────
+    async function startDownload(info) {
+        if (!info) { console.warn('[Kapple Music] startDownload: no track info'); return; }
+        const mk = window.MusicKit?.getInstance?.();
+        const prefs = await window.kappleBridge?.getPrefs().catch(() => ({})) || {};
+        const qual = prefs['downloads-quality'] || _downloadsQuality || 'lossless';
+        const isLossless = qual !== 'high-quality';
+        const hint = await prefetchHintMeta(info);
+
+        const _af = prefs['download-album-folder'] || '{album_artist}/{album}';
+        const _sf = prefs['download-song-file']    || '{track_number:02d} - {title}';
+
+        const body = {
+            AssetID:          info.id,
+            Storefront:       info.storefront,
+            Token:            mk?.developerToken || '',
+            MUT:              mk?.musicUserToken  || '',
+            Language:         navigator.language || 'en-US',
+            Capabilities: {
+                Lossless:        isLossless,
+                Atmos:           _atmosEnabled && Boolean(_engineCaps.atmos),
+                Video:           info.type === 'video',
+                Playlist:        info.type === 'playlist',
+                LibraryPlaylist: !!(info.isLibrary),
+            },
+            MVMaxHeight:      parseInt(prefs['mv-max-height'] ?? '0', 10) || 0,
+            OutputDir:        prefs['download-dir'] || '',
+            FilenameTemplate: `${_af}/${_sf}`,
+            Options:          buildDownloadOptions(prefs),
+            HintTitle:        hint.title,
+            HintArtist:       hint.artist,
+            HintArtwork:      hint.artwork,
+        };
+
+        try {
+            const res = await fetch(`${ENGINE}/api/v1/export`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!res.ok) throw new Error(`engine ${res.status}`);
+            const job = await res.json();
+            openDownloadsPanel();
+            return job;
+        } catch (e) {
+            console.error('[Kapple Music] download error:', e);
+        }
+    }
+
+    // ── Context menu injection ─────────────────────────────────────────────
+    // Icons: CSS pseudo-elements in #kapple-ctx-icons (Glimmer-proof, no DOM writes).
+    // Download: rename text+title on every render; click handled by delegation on
+    // the amp-contextual-menu node so Glimmer button replacement can't remove it.
+
+    // Clamp any open submenu lists to stop just above the player bar (72 px from bottom).
+    // Targets ul.contextual-menu__list so the container div keeps its border/shadow intact.
+    function clampSubmenus(root) {
+        const PLAYER_BAR_H = 72;
+        const maxBottom = window.innerHeight - PLAYER_BAR_H;
+        root.querySelectorAll(
+            'div.contextual-menu.contextual-menu--nested, div.contextual-menu.contextual-menu--in-submenu'
+        ).forEach(sub => {
+            const list = sub.querySelector('ul.contextual-menu__list');
+            if (!list) return;
+            const top = sub.getBoundingClientRect().top;
+            if (top <= 0) return; // not yet positioned — skip
+            const available = maxBottom - top - 10; // 10 px breathing room above bar
+            if (available > 0) {
+                list.style.setProperty('max-height', `${available}px`, 'important');
+                list.style.setProperty('overflow-y', 'auto', 'important');
+            }
+        });
+    }
+
+    // Hide playlist submenu by default; show it only while hovering "Add to Playlist".
+    function setupSubmenuHover(menuRoot) {
+        if (!menuRoot || menuRoot._kappleSubmenuWired) return;
+        const li = menuRoot.querySelector("li.contextual-menu-item:has(button[title='Add to Playlist'])");
+        if (!li) return;
+        const subs = () => Array.from(menuRoot.querySelectorAll(
+            'div.contextual-menu.contextual-menu--nested, div.contextual-menu.contextual-menu--in-submenu'
+        ));
+        const hide = () => subs().forEach(s => {
+            s.style.setProperty('opacity', '0', 'important');
+            s.style.setProperty('pointer-events', 'none', 'important');
+            s.style.setProperty('visibility', 'hidden', 'important');
+        });
+        const show = () => subs().forEach(s => {
+            s.style.removeProperty('opacity');
+            s.style.removeProperty('pointer-events');
+            s.style.removeProperty('visibility');
+        });
+        hide();
+        menuRoot._kappleSubmenuWired = true;
+        li.addEventListener('mouseenter', show);
+        li.addEventListener('mouseleave', e => {
+            // Stay visible if moving into the submenu itself
+            if (subs().some(s => s.contains(e.relatedTarget) || s === e.relatedTarget)) return;
+            hide();
+        });
+        subs().forEach(s => s.addEventListener('mouseleave', e => {
+            if (li.contains(e.relatedTarget) || e.relatedTarget === li) return;
+            hide();
+        }));
+    }
+
+    // Watch body (childList only, no subtree) for amp-contextual-menu insertion.
+    // Apple creates it fresh per open (both ⋯ click and right-click) as a direct body child.
+    const _menuObservers = new Map();
+
+    new MutationObserver(muts => {
+        for (const m of muts) {
+            for (const node of m.addedNodes) {
+                if (node.nodeType !== 1 || node.tagName !== 'AMP-CONTEXTUAL-MENU') continue;
+
+                // Event delegation: one listener on the stable amp-contextual-menu node.
+                // Survives all Glimmer button replacements. Title stays 'Copy Embed Code'
+                // (we never mutate it), so check for both names for robustness.
+                node.addEventListener('click', async e => {
+                    const btn = e.target.closest('button');
+                    if (!btn) return;
+                    const title = btn.title || btn.querySelector('.contextual-menu-item__option-text')?.textContent?.trim() || '';
+                    if (title !== 'Download' && title !== 'Copy Embed Code' && !title.includes('Embed Code')) return;
+                    e.stopPropagation();
+                    e.preventDefault();
+
+                    // Get authoritative URL from Apple's "Copy Link" action in the same menu.
+                    // This bypasses DOM walking and handles artist-page top songs, library items,
+                    // and any context where the row has no direct <a href> to the song.
+                    let trackInfo = null;
+                    try {
+                        const clipUrl = await _resolveViaMenuLink(node);
+                        if (clipUrl) trackInfo = _parseAMHref(clipUrl);
+                    } catch (_) {}
+
+                    // Fallback: DOM walk (works on album/song detail pages with direct links).
+                    if (!trackInfo) trackInfo = resolveTrackInfo(_ctxTarget);
+
+                    document.body.click(); // close menu (may already be closed by Copy Link click)
+                    if (trackInfo) startDownload(trackInfo);
+                }, true);
+
+                const inner = new MutationObserver(() => {
+                    injectMenuIcons(node.querySelector('.contextual-menu'));
+                    clampSubmenus(node);
+                    setupSubmenuHover(node);
+                });
+                inner.observe(node, { childList: true, subtree: true });
+                _menuObservers.set(node, inner);
+                // Initial injection — buttons may not be in DOM yet; retry once after paint.
+                setTimeout(() => {
+                    injectMenuIcons(node.querySelector('.contextual-menu'));
+                    setupSubmenuHover(node);
+                }, 80);
+            }
+            for (const node of m.removedNodes) {
+                if (node.nodeType !== 1 || node.tagName !== 'AMP-CONTEXTUAL-MENU') continue;
+                const obs = _menuObservers.get(node);
+                if (obs) { obs.disconnect(); _menuObservers.delete(node); }
+            }
+        }
+    }).observe(document.body, { childList: true });
+
+    // ── Downloads panel ────────────────────────────────────────────────────
+    let _panelEl   = null;
+    // Inject download panel CSS once
+    if (!document.getElementById('kapple-dl-kf')) {
+        const _kfs = document.createElement('style');
+        _kfs.id = 'kapple-dl-kf';
+        _kfs.textContent = `
+@keyframes kapple-dl-pulse{0%,100%{opacity:0.55}50%{opacity:1}}
+@keyframes kapple-dl-dot{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes kapple-dl-skel{0%{opacity:.4}50%{opacity:.8}100%{opacity:.4}}
+.kapple-dl-pill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:500;letter-spacing:0.1px;flex-shrink:0}
+.kapple-dl-pill-q{background:rgba(255,255,255,0.07);color:rgba(255,255,255,0.38)}
+.kapple-dl-pill-r{background:rgba(255,214,10,0.13);color:rgba(255,210,80,0.85)}
+.kapple-dl-pill-dl{background:rgba(255,255,255,0.10);color:rgba(255,255,255,0.60)}
+.kapple-dl-pill-ok{background:rgba(48,209,88,0.14);color:#30d158}
+.kapple-dl-pill-err{background:rgba(255,69,58,0.15);color:#ff453a}
+.kapple-dl-pill-x{background:rgba(255,255,255,0.05);color:rgba(255,255,255,0.25)}
+.kapple-dl-skel-line{border-radius:3px;background:rgba(255,255,255,0.10);animation:kapple-dl-skel 1.4s ease-in-out infinite}
+.kapple-dl-art-skel{background:linear-gradient(135deg,rgba(255,255,255,0.08) 0%,rgba(255,255,255,0.04) 100%);animation:kapple-dl-skel 1.4s ease-in-out infinite}`;
+        document.head.appendChild(_kfs);
+    }
+
+    let _pollTimer      = null;
+    let _countdownTimer = null; // 1-s ticker to refresh auto-retry countdown labels
+    const _failedAt = new Map(); // jobId → { timer, deadline }
+
+    function openDownloadsPanel() {
+        if (!_panelEl) _panelEl = buildDownloadsPanel();
+        if (!document.body.contains(_panelEl)) document.body.appendChild(_panelEl);
+        _panelEl.style.display = 'flex';
+        startPolling();
+    }
+
+    function closeDownloadsPanel() {
+        if (_panelEl) _panelEl.style.display = 'none';
+        stopPolling();
+    }
+
+    window.__kappleToggleDownloads = () => {
+        if (!_panelEl || _panelEl.style.display === 'none') openDownloadsPanel();
+        else closeDownloadsPanel();
+    };
+
+    function _sidebarWidth() {
+        const nav = document.querySelector('nav.navigation') ||
+                    document.querySelector('[class*="web-navigation"]') ||
+                    document.querySelector('.side-panel');
+        const w = nav ? nav.offsetWidth : 0;
+        return w > 160 ? w : 240;
+    }
+
+    function buildDownloadsPanel() {
+        const panel = document.createElement('div');
+        panel.id = 'kapple-downloads-panel';
+        panel.style.cssText = [
+            'position:fixed',
+            'bottom:72px',
+            'left:8px',
+            'width:320px',
+            'max-height:520px',
+            'background:rgba(24,24,26,0.92)',
+            'backdrop-filter:blur(40px) saturate(1.8)',
+            '-webkit-backdrop-filter:blur(40px) saturate(1.8)',
+            'border:0.5px solid rgba(255,255,255,0.12)',
+            'border-radius:14px',
+            'box-shadow:0 16px 48px rgba(0,0,0,0.75),0 1px 0 rgba(255,255,255,0.06) inset',
+            'z-index:99999',
+            'display:flex',
+            'flex-direction:column',
+            'overflow:hidden',
+            'font-family:-apple-system,SF Pro Text,system-ui,sans-serif',
+        ].join(';');
+
+        // Header
+        const hdr = document.createElement('div');
+        hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:15px 16px 13px;border-bottom:0.5px solid rgba(255,255,255,0.09);flex-shrink:0;gap:8px;';
+
+        const titleGroup = document.createElement('div');
+        titleGroup.style.cssText = 'display:flex;align-items:baseline;gap:8px;flex:1;min-width:0;';
+        const title = document.createElement('span');
+        title.textContent = 'Downloads';
+        title.style.cssText = 'color:#fff;font-size:15px;font-weight:600;letter-spacing:-0.3px;';
+        const countBadge = document.createElement('span');
+        countBadge.id = 'kapple-dl-count';
+        countBadge.style.cssText = 'font-size:11px;color:rgba(255,255,255,0.30);font-weight:400;display:none;';
+        titleGroup.append(title, countBadge);
+
+        const btnGroup = document.createElement('div');
+        btnGroup.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;';
+
+        const clearBtn = document.createElement('button');
+        clearBtn.id = 'kapple-dl-cleardone';
+        clearBtn.textContent = 'Clear done';
+        clearBtn.style.cssText = 'background:none;border:none;color:rgba(255,255,255,0.32);cursor:pointer;font-size:12px;padding:3px 7px;border-radius:5px;transition:color 0.15s,background 0.15s;display:none;';
+        clearBtn.onmouseenter = () => { clearBtn.style.color = 'rgba(255,255,255,0.75)'; clearBtn.style.background = 'rgba(255,255,255,0.07)'; };
+        clearBtn.onmouseleave = () => { clearBtn.style.color = 'rgba(255,255,255,0.32)'; clearBtn.style.background = 'none'; };
+        clearBtn.onclick = clearDoneJobs;
+
+        const closeBtn = document.createElement('button');
+        closeBtn.innerHTML = `<svg viewBox="0 0 14 14" fill="currentColor" width="14" height="14"><path d="M1.4 1.4a1 1 0 0 1 1.414 0L7 5.586l4.186-4.186a1 1 0 1 1 1.414 1.414L8.414 7l4.186 4.186a1 1 0 1 1-1.414 1.414L7 8.414 2.814 12.6A1 1 0 0 1 1.4 11.186L5.586 7 1.4 2.814A1 1 0 0 1 1.4 1.4z"/></svg>`;
+        closeBtn.style.cssText = 'background:none;border:none;color:rgba(255,255,255,0.40);cursor:pointer;padding:4px;display:flex;align-items:center;border-radius:50%;transition:color 0.15s,background 0.15s;';
+        closeBtn.onmouseenter = () => { closeBtn.style.color = '#fff'; closeBtn.style.background = 'rgba(255,255,255,0.10)'; };
+        closeBtn.onmouseleave = () => { closeBtn.style.color = 'rgba(255,255,255,0.40)'; closeBtn.style.background = 'none'; };
+        closeBtn.onclick = closeDownloadsPanel;
+
+        btnGroup.append(clearBtn, closeBtn);
+        hdr.append(titleGroup, btnGroup);
+        panel.appendChild(hdr);
+
+        // Job list
+        const list = document.createElement('div');
+        list.id = 'kapple-downloads-list';
+        list.style.cssText = 'flex:1;overflow-y:auto;padding:6px 0;';
+        panel.appendChild(list);
+
+        return panel;
+    }
+
+    function syncJobRetry(job, retryEnabled, retryDelay) {
+        if (job.phase === 'failed' && retryEnabled) {
+            if (!_failedAt.has(job.jobId)) {
+                const deadline = Date.now() + retryDelay;
+                const t = setTimeout(() => {
+                    _failedAt.delete(job.jobId);
+                    retryJob(job.jobId);
+                }, retryDelay);
+                _failedAt.set(job.jobId, { timer: t, deadline });
+            }
+        } else {
+            const entry = _failedAt.get(job.jobId);
+            if (entry !== undefined) { clearTimeout(entry.timer); _failedAt.delete(job.jobId); }
+        }
+    }
+
+    // Cached prefs for renderJobs — it is sync, so it cannot await getPrefs() itself.
+    // pollJobs refreshes this before each render; {} yields the documented defaults.
+    let _dlPrefs = {};
+
+    function renderJobs(jobs) {
+        const list = document.getElementById('kapple-downloads-list');
+        if (!list) return;
+
+        const countEl = document.getElementById('kapple-dl-count');
+        const clearEl = document.getElementById('kapple-dl-cleardone');
+
+        if (!jobs?.length) {
+            list.innerHTML = '';
+            const empty = document.createElement('div');
+            empty.style.cssText = 'padding:44px 20px;text-align:center;color:rgba(255,255,255,0.28);font-size:12.5px;letter-spacing:-0.1px;';
+            empty.textContent = 'No downloads yet';
+            list.appendChild(empty);
+            if (countEl) { countEl.textContent = ''; countEl.style.display = 'none'; }
+            if (clearEl) clearEl.style.display = 'none';
+            return;
+        }
+
+        // Update count badge
+        const active = jobs.filter(j => j.phase !== 'done' && j.phase !== 'failed' && j.phase !== 'cancelled').length;
+        const done   = jobs.filter(j => j.phase === 'done' || j.phase === 'failed' || j.phase === 'cancelled').length;
+        if (countEl) {
+            countEl.textContent = active > 0 ? `${active} active` : `${jobs.length}`;
+            countEl.style.display = '';
+        }
+        if (clearEl) clearEl.style.display = done > 0 ? '' : 'none';
+
+        // FIFO order — sort by createdAt ascending (enqueue order = artist/playlist order)
+        jobs.sort((a, b) => (a.queuePos ?? 0) - (b.queuePos ?? 0));
+
+        // Remove rows for jobs that no longer exist
+        const newIds = new Set(jobs.map(j => j.jobId));
+        list.querySelectorAll('[data-job-id]').forEach(el => {
+            if (!newIds.has(el.dataset.jobId)) el.remove();
+        });
+
+        // Update existing rows in-place; insert new rows at the correct sorted position.
+        // Existing rows are NEVER moved — that causes visible jumping on every poll tick.
+        for (let i = 0; i < jobs.length; i++) {
+            const job = jobs[i];
+            let row = list.querySelector(`[data-job-id="${job.jobId}"]`);
+            if (row) {
+                updateJobRow(row, job);
+            } else {
+                row = buildJobRow(job);
+                // Find the first already-rendered row that belongs after this one
+                let anchor = null;
+                for (let j = i + 1; j < jobs.length; j++) {
+                    anchor = list.querySelector(`[data-job-id="${jobs[j].jobId}"]`);
+                    if (anchor) break;
+                }
+                list.insertBefore(row, anchor); // anchor=null → appendChild
+            }
+        }
+
+        // Auto-retry failed jobs after the configured timeout
+        const retryEnabled = _dlPrefs['retry-on-fail'] !== false;
+        const retryDelay   = (parseInt(_dlPrefs['retry-timeout'] ?? '30', 10) || 30) * 1000;
+        for (const job of jobs) syncJobRetry(job, retryEnabled, retryDelay);
+    }
+
+    const PHASE_LABEL = {
+        queued:      'Queued',
+        resolving:   'Resolving…',
+        downloading: 'Downloading',
+        tagging:     'Tagging…',
+        moving:      'Saving…',
+        done:        'Done',
+        failed:      'Failed',
+        cancelled:   'Cancelled',
+    };
+
+    function _fmtBytes(n) {
+        if (!n) return '';
+        if (n < 1024) return n + ' B';
+        if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+        if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+        return (n / 1073741824).toFixed(2) + ' GB';
+    }
+
+    function _artThumb(url, size) {
+        if (!url) return '';
+        return url.replace('{w}', size).replace('{h}', size);
+    }
+
+    const PILL_CLASS = {
+        queued:      'kapple-dl-pill kapple-dl-pill-q',
+        resolving:   'kapple-dl-pill kapple-dl-pill-r',
+        downloading: 'kapple-dl-pill kapple-dl-pill-dl',
+        tagging:     'kapple-dl-pill kapple-dl-pill-dl',
+        moving:      'kapple-dl-pill kapple-dl-pill-dl',
+        done:        'kapple-dl-pill kapple-dl-pill-ok',
+        failed:      'kapple-dl-pill kapple-dl-pill-err',
+        cancelled:   'kapple-dl-pill kapple-dl-pill-x',
+    };
+
+    function buildJobRow(job) {
+        const row = document.createElement('div');
+        row.dataset.jobId = job.jobId;
+        row.style.cssText = 'padding:12px 16px;border-bottom:0.5px solid rgba(255,255,255,0.06);display:flex;gap:13px;align-items:flex-start;';
+
+        // Artwork thumbnail
+        const art = document.createElement('div');
+        art.className = 'kapple-dl-art';
+        art.style.cssText = 'width:48px;height:48px;border-radius:9px;flex-shrink:0;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.5);margin-top:1px;';
+        const artImg = document.createElement('img');
+        artImg.style.cssText = 'width:100%;height:100%;object-fit:cover;display:none;';
+        art.appendChild(artImg);
+        // Skeleton fills art until image loads
+        const artSkel = document.createElement('div');
+        artSkel.className = 'kapple-dl-art-skel';
+        artSkel.style.cssText = 'width:100%;height:100%;';
+        art.appendChild(artSkel);
+
+        // Right column
+        const col = document.createElement('div');
+        col.className = 'kapple-dl-col';
+        col.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;';
+
+        // Row 1: title + cancel
+        const titleRow = document.createElement('div');
+        titleRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+
+        const name = document.createElement('span');
+        name.className = 'kapple-dl-name';
+        name.style.cssText = 'flex:1;color:rgba(255,255,255,0.92);font-size:13px;font-weight:590;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-0.2px;';
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'kapple-dl-cancel';
+        cancelBtn.innerHTML = `<svg viewBox="0 0 10 10" width="9" height="9"><line x1="1.5" y1="1.5" x2="8.5" y2="8.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><line x1="8.5" y1="1.5" x2="1.5" y2="8.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+        cancelBtn.style.cssText = 'background:none;border:none;color:rgba(255,255,255,0.20);cursor:pointer;padding:3px;display:flex;align-items:center;flex-shrink:0;border-radius:4px;transition:color 0.15s;';
+        cancelBtn.onmouseenter = () => { cancelBtn.style.color = 'rgba(255,255,255,0.65)'; };
+        cancelBtn.onmouseleave = () => { cancelBtn.style.color = 'rgba(255,255,255,0.20)'; };
+        cancelBtn.onclick = () => cancelJob(job.jobId);
+        titleRow.append(name, cancelBtn);
+
+        // Row 2: artist + pill
+        const metaRow = document.createElement('div');
+        metaRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+
+        const artist = document.createElement('span');
+        artist.className = 'kapple-dl-artist';
+        artist.style.cssText = 'color:rgba(255,255,255,0.40);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;';
+
+        const pill = document.createElement('span');
+        pill.className = 'kapple-dl-pill kapple-dl-pill-q';
+        metaRow.append(artist, pill);
+
+        // Row 3: progress bar + size (hidden for non-active)
+        const progRow = document.createElement('div');
+        progRow.className = 'kapple-dl-prog-row';
+        progRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+
+        const bar = document.createElement('div');
+        bar.style.cssText = 'flex:1;height:3px;background:rgba(255,255,255,0.08);border-radius:2px;overflow:hidden;';
+        const fill = document.createElement('div');
+        fill.className = 'kapple-dl-fill';
+        fill.style.cssText = 'height:100%;border-radius:2px;width:0%;transition:width 0.4s ease;background:rgba(255,255,255,0.85);';
+        bar.appendChild(fill);
+
+        const sizeLabel = document.createElement('span');
+        sizeLabel.className = 'kapple-dl-size';
+        sizeLabel.style.cssText = 'font-size:10.5px;color:rgba(255,255,255,0.28);flex-shrink:0;font-variant-numeric:tabular-nums;min-width:52px;text-align:right;';
+        progRow.append(bar, sizeLabel);
+
+        col.append(titleRow, metaRow, progRow);
+        row.append(art, col);
+        updateJobRow(row, job);
+        return row;
+    }
+
+    function _applyJobNameArtist(name, artist, hasTitle, job) {
+        if (name) {
+            if (hasTitle) {
+                name.textContent = job.title || job.output.split('/').pop();
+                name.style.cssText = 'flex:1;color:rgba(255,255,255,0.92);font-size:13px;font-weight:590;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-0.2px;';
+            } else {
+                name.textContent = '';
+                name.style.cssText = 'flex:1;height:11px;margin:1px 0;border-radius:3px;background:rgba(255,255,255,0.10);animation:kapple-dl-skel 1.4s ease-in-out infinite;max-width:70%;';
+            }
+        }
+        if (artist) {
+            if (hasTitle) {
+                artist.textContent = job.artistName || '';
+                artist.style.cssText = 'color:rgba(255,255,255,0.40);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;';
+            } else {
+                artist.textContent = '';
+                artist.style.cssText = 'flex:1;height:9px;margin:1px 0;border-radius:3px;background:rgba(255,255,255,0.07);animation:kapple-dl-skel 1.4s ease-in-out infinite;max-width:45%;';
+            }
+        }
+    }
+
+    function _applyJobFill(fill, phase, isActive, isTerminal, job) {
+        if (!fill) return;
+        const BG = { done: '#30d158', failed: '#ff453a', cancelled: 'rgba(255,255,255,0.10)' };
+        const pct = isTerminal ? 100 : (job.percent ?? 0);
+        const bg  = BG[phase] || 'rgba(255,255,255,0.85)';
+        if (phase === 'downloading') {
+            // Real byte-based fill — smooth transition, no animation
+            fill.style.cssText = `height:100%;border-radius:2px;width:${pct}%;transition:width 0.6s ease;background:${bg};animation:none;`;
+        } else if (isActive) {
+            // Indeterminate pulse for resolving/tagging/moving
+            fill.style.cssText = `height:100%;border-radius:2px;width:${pct}%;transition:width 0.4s ease;background:${bg};animation:kapple-dl-pulse 1.2s ease-in-out infinite;`;
+        } else {
+            fill.style.cssText = `height:100%;border-radius:2px;width:${pct}%;transition:width 0.4s ease;background:${bg};animation:none;`;
+        }
+    }
+
+    function _applyJobRetry(row, job, phase) {
+        const col       = row.querySelector('.kapple-dl-col');
+        let retryBtn    = row.querySelector('.kapple-dl-retry');
+        let countdownEl = row.querySelector('.kapple-dl-countdown');
+        if (phase === 'failed' || phase === 'cancelled') {
+            if (!retryBtn && col) {
+                retryBtn = document.createElement('button');
+                retryBtn.className = 'kapple-dl-retry';
+                retryBtn.style.cssText = 'margin-top:2px;padding:3px 10px;background:rgba(252,60,68,0.13);border:0.5px solid rgba(252,60,68,0.30);border-radius:5px;color:#fc3c44;font-size:10px;cursor:pointer;font-weight:500;transition:background 0.15s;align-self:flex-start;';
+                retryBtn.onmouseenter = () => { retryBtn.style.background = 'rgba(252,60,68,0.28)'; };
+                retryBtn.onmouseleave = () => { retryBtn.style.background = 'rgba(252,60,68,0.13)'; };
+                retryBtn.onclick = () => {
+                    // Cancel any pending auto-retry, then retry now
+                    const entry = _failedAt.get(job.jobId);
+                    if (entry) { clearTimeout(entry.timer); _failedAt.delete(job.jobId); }
+                    retryBtn.textContent = 'Retrying…';
+                    retryBtn.disabled = true;
+                    if (countdownEl) countdownEl.textContent = '';
+                    retryJob(job.jobId);
+                };
+                col.appendChild(retryBtn);
+            }
+            if (retryBtn) retryBtn.textContent = retryBtn.disabled ? 'Retrying…' : 'Retry';
+            // Countdown label for auto-retry
+            const entry = _failedAt.get(job.jobId);
+            if (entry && phase === 'failed') {
+                if (!countdownEl && col) {
+                    countdownEl = document.createElement('span');
+                    countdownEl.className = 'kapple-dl-countdown';
+                    countdownEl.style.cssText = 'font-size:10px;color:rgba(255,255,255,0.28);margin-top:1px;align-self:flex-start;';
+                    col.appendChild(countdownEl);
+                }
+                if (countdownEl) {
+                    const secs = Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
+                    countdownEl.textContent = secs > 0 ? `Auto-retry in ${secs}s` : 'Retrying…';
+                }
+            } else {
+                countdownEl?.remove();
+            }
+        } else {
+            retryBtn?.remove();
+            countdownEl?.remove();
+        }
+    }
+
+    function _applyJobMedia(artImg, artSkel, size, progRow, cancelBtn, phase, isTerminal, job) {
+        if (size) {
+            if (phase === 'downloading' && job.bytesTotal && job.bytesDone) {
+                size.textContent = `${_fmtBytes(job.bytesDone)} / ${_fmtBytes(job.bytesTotal)}`;
+            } else {
+                size.textContent = _fmtBytes(job.bytesDone);
+            }
+        }
+        if (progRow) progRow.style.display = (phase === 'queued' || phase === 'cancelled') ? 'none' : 'flex';
+        if (artImg && job.artworkUrl) {
+            if (artImg.style.display === 'none') {
+                artImg.src = _artThumb(job.artworkUrl, 84);
+                artImg.style.display = 'block';
+            }
+            if (artSkel) artSkel.style.display = 'none';
+        }
+        if (cancelBtn) cancelBtn.style.display = isTerminal ? 'none' : 'flex';
+    }
+
+    function updateJobRow(row, job) {
+        const name      = row.querySelector('.kapple-dl-name');
+        const artist    = row.querySelector('.kapple-dl-artist');
+        const pill      = row.querySelector('.kapple-dl-pill');
+        const fill      = row.querySelector('.kapple-dl-fill');
+        const size      = row.querySelector('.kapple-dl-size');
+        const artEl     = row.querySelector('.kapple-dl-art');
+        const artImg    = artEl?.querySelector('img');
+        const artSkel   = artEl?.querySelector('.kapple-dl-art-skel');
+        const cancelBtn = row.querySelector('.kapple-dl-cancel');
+        const progRow   = row.querySelector('.kapple-dl-prog-row');
+        const phase      = job.phase || '';
+        const hasTitle   = !!(job.title || job.output);
+        const isTerminal = phase === 'done' || phase === 'failed' || phase === 'cancelled';
+        const isActive   = phase === 'downloading' || phase === 'tagging' || phase === 'moving' || phase === 'resolving';
+
+        _applyJobNameArtist(name, artist, hasTitle, job);
+
+        if (pill) {
+            pill.className = PILL_CLASS[phase] || 'kapple-dl-pill kapple-dl-pill-q';
+            pill.textContent = PHASE_LABEL[phase] || phase;
+        }
+
+        _applyJobFill(fill, phase, isActive, isTerminal, job);
+        _applyJobMedia(artImg, artSkel, size, progRow, cancelBtn, phase, isTerminal, job);
+        _applyJobRetry(row, job, phase);
+    }
+
+    async function clearDoneJobs() {
+        const res = await fetch(`${ENGINE}/api/v1/export`).then(r => r.json()).catch(() => []);
+        const terminal = (Array.isArray(res) ? res : []).filter(j => j.phase === 'done' || j.phase === 'failed' || j.phase === 'cancelled');
+        await Promise.all(terminal.map(j => fetch(`${ENGINE}/api/v1/export/${j.jobId}`, { method: 'DELETE' }).catch(() => {})));
+        pollJobs();
+    }
+
+    async function cancelJob(id) {
+        await fetch(`${ENGINE}/api/v1/export/${id}`, { method: 'DELETE' }).catch(() => {});
+        pollJobs();
+    }
+
+    async function retryJob(id) {
+        await fetch(`${ENGINE}/api/v1/export/${id}/retry`, { method: 'POST' }).catch(() => {});
+        pollJobs();
+    }
+
+    let _pollSeq = 0;
+    async function pollJobs() {
+        const seq = ++_pollSeq;
+        try {
+            const jobs = await fetch(`${ENGINE}/api/v1/export`).then(r => r.json());
+            _dlPrefs = await window.kappleBridge?.getPrefs().catch(() => ({})) || {};
+            if (seq === _pollSeq) renderJobs(Array.isArray(jobs) ? jobs : []);
+        } catch (_) {}
+    }
+
+    function _tickCountdowns() {
+        document.querySelectorAll('.kapple-dl-countdown').forEach(el => {
+            const jobId = el.closest('[data-job-id]')?.dataset.jobId;
+            if (!jobId) return;
+            const entry = _failedAt.get(jobId);
+            if (!entry) { el.textContent = ''; return; }
+            const secs = Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
+            el.textContent = secs > 0 ? `Auto-retry in ${secs}s` : 'Retrying…';
+        });
+    }
+
+    function startPolling() {
+        if (_pollTimer) return;
+        // Nothing to poll for while the window is hidden — the panel is not being read.
+        // The visibilitychange listener below restarts us as soon as it comes back.
+        if (document.visibilityState === 'hidden') return;
+        pollJobs();
+        _pollTimer = setInterval(pollJobs, 2000);
+        _countdownTimer = setInterval(_tickCountdowns, 1000);
+    }
+
+    function stopPolling() {
+        if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+        if (_countdownTimer) { clearInterval(_countdownTimer); _countdownTimer = null; }
+    }
+
+    // Open panel + hidden window used to keep a 2s and a 1s timer running forever.
+    // Suspend them while hidden and resume on return; _panelOpen() keeps us from
+    // restarting polling for a panel the user already closed.
+    const _panelOpen = () => !!_panelEl && _panelEl.style.display !== 'none';
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') stopPolling();
+        else if (_panelOpen()) startPolling();
+    });
+})();

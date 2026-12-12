@@ -99,3 +99,12 @@ func TestDecryptFragmentRestoresMdatOnError(t *testing.T) {
 		t.Fatalf("mdat mutated after failed DecryptFragment: got %x, want %x", decFrag.Mdat.Data, orig)
 	}
 }
+
+func TestCbcsDecryptSamplesAllowsNilSencForShortFullSample(t *testing.T) {
+	rw := bufio.NewReadWriter(bufio.NewReader(&bytes.Buffer{}), bufio.NewWriter(&bytes.Buffer{}))
+	// Less than 16 bytes -> clear tail under full-sample cbcs, no socket read needed.
+	samples := []mp4.FullSample{{Data: []byte("clear-tail")}}
+	if err := cbcsDecryptSamples(samples, rw, &mp4.TencBox{}, nil); err != nil {
+		t.Fatalf("nil senc failed: %v", err)
+	}
+}

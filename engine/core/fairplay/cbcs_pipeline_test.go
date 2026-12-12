@@ -82,7 +82,7 @@ func buildEncryptedTrack(t *testing.T, nFrags int) encryptedTrack {
 		if f == 0 {
 			key = prefetchAK
 		}
-		if err := mp4.EncryptFragment(frag, key, testIV, ipd); err != nil {
+		if _, err := mp4.EncryptFragment(frag, key, testIV, ipd); err != nil {
 			t.Fatal(err)
 		}
 		if err := frag.Encode(&out); err != nil {

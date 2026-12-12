@@ -3,6 +3,69 @@
 All notable changes to Kapple Music, from the first release. The format follows Keep a
 Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
+## [Unreleased]
+
+### Changed
+- **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.
+- **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
+
+### Fixed
+- **AAC & CBCS Streaming**: prevented duplicate/missing `tfdt` injection and summed/shifted all `trun` boxes across multi-`trun` AAC fragments, eliminated concurrent `SegmentCache.Put` temp file races, and supported CMAF constant-IV full-sample CBCS fragments without a `senc` box (ISO/IEC 23000-19 §8.2.2.1).
+- **HLS Master Playlists**: preserved standalone `#EXT-X-MEDIA` renditions not explicitly bound to an `#EXT-X-STREAM-INF` variant under `m3u8` `v0.12.1`.
+- **Background Updater & UI**: check updates once on launch and present a minimalist `Update` / `Not now` prompt instead of silently auto-downloading without consent, deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
+- **Lossless DRM State Across Updates**: protected `drm/rootfs` (FairPlay libraries) in `config-cleanup.mjs` so startup/24h cleanup no longer deletes lossless libraries, refreshed FairPlay stubs/checksums during `.run` upgrades, unified dev/packaged `drmFilesDirPath()`, and retried auto-authentication if FairPlay libraries finish installing asynchronously after engine start.
+
+## [1.1.9] - 2026-11-21
+
+### Changed
+- **Release Workflow**: automatically extracts per-version release notes from `CHANGELOG.md` when publishing GitHub releases.
+
+### Fixed
+- **ALAC Playback & Seeking**: prevented duplicate `tfdt` box injection across multi-`trun` fragments when `tfdt` is absent, and patched seek fragment sequence numbers to start at `0` so VLC avoids sequence discontinuities.
+
+## [1.1.8] - 2026-11-17
+
+### Added
+- **Background OTA Updates**: automated silent background downloading of new releases for both portable AppImage builds and desktop `.run` installations (`~/.local/lib/kapple-music`).
+- **One-Click In-Place Apply**: instant relaunch upon clicking "Restart to Apply" without waiting for manual downloads or opening external browsers.
+- **Updater Status Channel**: added `updater:status` IPC event streaming live download progress and ready state to the Settings dialog and system tray.
+- **Media Showcase**: added banner image and 20s launch demo video preview to README.
+
+### Fixed
+- **Settings Dialog**: resolved a `TypeError` in `makeRow` when passed a string value, ensuring all 14 settings sections render reliably.
+- **Dynamic Versioning**: removed hardcoded version fallback strings in `preload.cjs` and `engine-playback.js`, dynamically propagating git release tags end-to-end.
+
+## [1.1.7] - 2026-11-17
+
+### Added
+- **Updates**: added "Check for Updates…" directly into the system tray / taskbar context menu with native dialog feedback.
+- **Settings**: promoted the Updates section with current client version and update check button to the top of the Settings dialog.
+
+### Fixed
+- **UI & Navigation**: fixed floating sidebar expander disappearing when collapsing the sidebar; enforced direct inline styling and JS display management in `_syncSidebarDOM`.
+- **Fullscreen & Takeover**: eliminated false fullscreen triggers in `checkFullscreenState`; properly hides the floating navigation in active full-window lyrics mode and video takeover while preserving visibility during normal browsing.
+- **Wayland / KDE Transparency**: restricted window transparency to compositors providing native blur-behind (Hyprland and KDE X11), preventing completely transparent window voids on KDE Wayland.
+- **Preload**: resolved synchronous application version retrieval via IPC to prevent module load failures on startup.
+
+## [1.1.6] - 2026-11-17
+
+### Added
+- **Updater**: added native zero-dependency in-place OTA updater via GitHub Releases for AppImage builds.
+- **Miniplayer**: added floating miniplayer toggle button to collapsed sidebar navigation.
+
+### Security
+- **Dependencies**: updated Electron to v43.8.10 with security fixes (including CVE-2026-2212).
+
+## [1.1.5] - 2026-11-17
+
+### Added
+- **Playback**: added offline player fallback page (`offline.html`) when network connectivity is lost, with offline playback controls.
+- **Audio**: wired Dolby Atmos capabilities detection and requests.
+
+### Fixed
+- **Branding**: replaced leftover legacy strings and log statements with Kapple Music branding.
+- **UI**: initial floating navigation bar integration for collapsed sidebar mode.
+
 ## [1.1.4] - 2026-11-09
 
 ### Fixed
@@ -56,4 +119,4 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ## [1.0.0] - 2026-11-07
 
 ### Added
-- **Release**: initial release of Kapple Music for Linux, featuring lossless ALAC up to 192kHz, visionOS glass UI, AppImage packaging, and automated CI/CD.
+- **Release**: initial release of Kapple Music for Linux (inspired by [Adam-desktop](https://github.com/silentone12725/Adam-desktop) and incorporating MIT-licensed components by SilentOne), featuring lossless ALAC up to 192kHz, visionOS glass UI, AppImage packaging, and automated CI/CD.

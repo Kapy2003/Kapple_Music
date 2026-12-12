@@ -317,12 +317,12 @@ func cbcsDecryptSample(sample []byte, conn *bufio.ReadWriter,
 func cbcsDecryptSamples(samples []mp4.FullSample, conn *bufio.ReadWriter,
 	tenc *mp4.TencBox, senc *mp4.SencBox) error {
 
-	if len(senc.SubSamples) != 0 && len(senc.SubSamples) < len(samples) {
+	if senc != nil && len(senc.SubSamples) != 0 && len(senc.SubSamples) < len(samples) {
 		return fmt.Errorf("senc has %d subsample entries for %d samples", len(senc.SubSamples), len(samples))
 	}
 	for i := range samples {
 		var subSamplePatterns []mp4.SubSamplePattern
-		if len(senc.SubSamples) != 0 {
+		if senc != nil && len(senc.SubSamples) != 0 {
 			subSamplePatterns = senc.SubSamples[i]
 		}
 		err := cbcsDecryptSample(samples[i].Data, conn, subSamplePatterns, tenc)
@@ -369,27 +369,29 @@ func DecryptFragment(frag *mp4.Fragment, tracks map[uint32]mp4.DecryptTrackInfo,
 		if schemeType != "cbcs" {
 			return fmt.Errorf("scheme type %s not supported", schemeType)
 		}
+		tenc := ti.Sinf.Schi.Tenc
+		var senc *mp4.SencBox
 		hasSenc, isParsed := traf.ContainsSencBox()
 		if !hasSenc {
-			return fmt.Errorf("no senc box in traf")
-		}
-
-		var senc *mp4.SencBox
-		if traf.Senc != nil {
-			senc = traf.Senc
+			// CMAF (ISO/IEC 23000-19 §8.2.2.1) omits senc/saiz/saio for constant-IV full-sample cbcs.
+			if tenc.DefaultPerSampleIVSize != 0 || len(tenc.DefaultConstantIV) == 0 {
+				return fmt.Errorf("no senc box in traf")
+			}
 		} else {
-			senc = traf.UUIDSenc.Senc
-		}
-
-		if !isParsed {
-			// simply ignore sbgp and sgpd
-			// "Sample To Group Box ('sbgp') and Sample Group Description Box ('sgpd')
-			// of type 'seig' are used to indicate the KID applied to each sample, and changes
-			// to KIDs over time (i.e. 'key rotation')"
-			// (ref: https://dashif.org/docs/DASH-IF-IOP-v3.2.pdf)
-			err := senc.ParseReadBox(ti.Sinf.Schi.Tenc.DefaultPerSampleIVSize, traf.Saiz)
-			if err != nil {
-				return err
+			if traf.Senc != nil {
+				senc = traf.Senc
+			} else {
+				senc = traf.UUIDSenc.Senc
+			}
+			if !isParsed {
+				// simply ignore sbgp and sgpd
+				// "Sample To Group Box ('sbgp') and Sample Group Description Box ('sgpd')
+				// of type 'seig' are used to indicate the KID applied to each sample, and changes
+				// to KIDs over time (i.e. 'key rotation')"
+				// (ref: https://dashif.org/docs/DASH-IF-IOP-v3.2.pdf)
+				if err := senc.ParseReadBox(tenc.DefaultPerSampleIVSize, traf.Saiz); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -398,8 +400,7 @@ func DecryptFragment(frag *mp4.Fragment, tracks map[uint32]mp4.DecryptTrackInfo,
 			return err
 		}
 
-		err = cbcsDecryptSamples(samples, conn, ti.Sinf.Schi.Tenc, senc)
-		if err != nil {
+		if err := cbcsDecryptSamples(samples, conn, tenc, senc); err != nil {
 			return err
 		}
 

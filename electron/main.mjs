@@ -12,7 +12,7 @@ process.stderr.on('error', (e) => { if (!['EPIPE', 'EIO'].includes(e.code)) thro
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import path from 'path';
-import { readFileSync, existsSync, statSync, readFileSync as readFile, writeFileSync, mkdirSync, unlinkSync, createWriteStream, createReadStream, readdirSync, cpSync } from 'fs';
+import { readFileSync, existsSync, statSync, readFileSync as readFile, writeFileSync, mkdirSync, unlinkSync, createWriteStream, createReadStream, readdirSync, cpSync, renameSync, chmodSync } from 'fs';
 import { readFile as readFileAsync } from 'fs/promises';
 import os from 'os';
 import { isatty } from 'tty';
@@ -32,6 +32,7 @@ import { gnomeWallpaperPath } from './wallpaper.mjs';
 import https from 'https';
 import { autoAuthenticate } from './drm-autoauth.mjs';
 import { cleanBlur, cleanGlassOpacity, sidebarOpacityControl, artNavAlpha } from './src/engine/sidebar-glass.js';
+import { checkAppUpdate, downloadAsset } from './updater.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -302,11 +303,7 @@ function ensureEngineConfig() {
         }
         mkdirSync(drmBase, { recursive: true });
     } else {
-        // Dev: use user config DRM if session exists, else repo's drm/files.
-        const userDrm = ensureUserDRM();
-        drmBase = existsSync(path.join(userDrm, 'session-ready'))
-            ? userDrm
-            : path.join(__dirname, '..', 'drm', 'files');
+        drmBase = drmFilesDirPath();
     }
 
     if (!existsSync(cfgPath)) {
@@ -346,8 +343,10 @@ function ensureEngineConfig() {
 
 // The engine's Apple session directory (session files, device trust, session lock).
 function drmFilesDirPath() {
-    return app.isPackaged
-        ? path.join(CONFIG_DIR, 'drm', 'files')
+    if (app.isPackaged) return path.join(CONFIG_DIR, 'drm', 'files');
+    const userDrm = ensureUserDRM();
+    return existsSync(path.join(userDrm, 'session-ready'))
+        ? userDrm
         : path.join(__dirname, '..', 'drm', 'files');
 }
 
@@ -419,6 +418,12 @@ function stopEngine() { return engineLifecycle.stop(); }
 const FAIRPLAY_LIB64 = path.join(CONFIG_DIR, 'drm', 'rootfs', 'system', 'lib64');
 const FAIRPLAY_REQUIRED = ['libandroidappmusic.so', 'libCoreFP.so', 'libstoreservicescore.so', 'libandroid.so', 'libdl.so'];
 let _reloadEngineOnPause = false;
+function reloadEngineForFairPlay() {
+    engineLifecycle.reload();
+    if (_uiReadyFired && !_autoAuthDone) {
+        setTimeout(() => { void runAutoAuth(); }, 3500);
+    }
+}
 function ensureFairPlayLibs() {
     if (!IS_LINUX) return;
     if (FAIRPLAY_REQUIRED.every(f => existsSync(path.join(FAIRPLAY_LIB64, f)))) return;
@@ -445,7 +450,7 @@ function ensureFairPlayLibs() {
         if (code !== 0) return console.error('[Kapple Music] FairPlay libraries unavailable; lossless stays off');
         console.log('[Kapple Music] FairPlay libraries ready; enabling lossless');
         if (_lastMprisStatus === 'Playing') _reloadEngineOnPause = true;
-        else engineLifecycle.reload();
+        else reloadEngineForFairPlay();
     });
 }
 
@@ -838,11 +843,12 @@ function createWindow() {
         width: 1200,
         height: 800,
         icon: _appIconPath,
-        // Fully transparent so the compositor (Hyprland/KWin) can render
-        // the desktop behind the window with its own blur effect, giving
-        // us the visionOS "glass over room" look for free.
-        backgroundColor: IS_LINUX ? '#00000000' : '#161618',
-        transparent: IS_LINUX,
+        // On Linux, transparent window is only supported when the compositor actually
+        // provides blur-behind (Hyprland or KDE X11 with blur atom). Compositors without
+        // blur-behind (KDE Wayland, GNOME) render a broken see-through void, so we keep
+        // an opaque surface with standard dark theme background.
+        backgroundColor: (IS_LINUX && (_isHyprland || (_isKde && !_isWayland))) ? '#00000000' : '#161618',
+        transparent: Boolean(IS_LINUX && (_isHyprland || (_isKde && !_isWayland))),
         show: false,
         title: 'Kapple Music',
         webPreferences: {
@@ -980,9 +986,10 @@ function createWindow() {
     // webContents.insertCSS() is Electron's dedicated API for injecting CSS
     // before the page renders, unlike executeJavaScript which needs dom-ready.
     const { glassBlur = 20, glassOpacity = 0.07, bgBlur = 18 } = loadPrefs();
+    const _nativeGlass = Boolean(IS_LINUX && (_isHyprland || (_isKde && !_isWayland)));
     const earlyCss = `
         :root { --kapple-glass-blur: ${glassBlur}px; --kapple-glass-opacity: ${glassOpacity}; --kapple-art-tint: rgba(255,255,255,0); --kapple-fallback-bg: none; --kapple-bg-blur: ${bgBlur}px; }
-        html, body { background: transparent !important; overscroll-behavior: none !important; }
+        html, body { background: ${_nativeGlass ? 'transparent' : '#161618'} !important; overscroll-behavior: none !important; }
         /* Strip grey tint from alternating content sections — let album art / wallpaper show through */
         .section--alternate, [class*="section--alternate"] { background: transparent !important; }
         /* "Also available in the iTunes Store" CTA — hidden everywhere. Matched by
@@ -1004,7 +1011,8 @@ function createWindow() {
         }
         button, a, input, select, textarea, [role="button"], [role="slider"], [role="search"],
         [class*="btn"], #kapple-settings-cog, #kapple-downloads-btn, #kapple-miniplayer-btn,
-        #kapple-nav-buttons, .web-chrome-playback-controls, .web-chrome-playback-lcd,
+        #kapple-nav-buttons, #kapple-sidebar-floating-nav, #kapple-sidebar-floating-nav *,
+        .web-chrome-playback-controls, .web-chrome-playback-lcd,
         .web-navigation__auth,
         body.kapple-sidebar-collapsed [data-testid="header"],
         body.kapple-sidebar-collapsed .header,
@@ -1577,13 +1585,14 @@ function applyThemeMode() {
     _applyNavAlpha();
 }
 
-// Auto-authenticate on startup when saved credentials exist but no engine session.
-// Fires once per process after the UI is ready and the engine has had time to emit
-// its initial DRM state. Clears stored credentials if they are rejected.
-ipcMain.once('app:ui-ready', async () => {
+let _uiReadyFired = false;
+let _autoAuthDone = false;
+
+async function runAutoAuth() {
+    if (_autoAuthDone) return;
     try {
         const store = await _storeLoad();
-        if (!store.drm_email && !store.drm_password) return;
+        if (!store.drm_email && !store.drm_password) { _autoAuthDone = true; return; }
         // Details are kept only from a sign-in Apple accepted (drm:save-credentials marks them).
         // Anything else is an incomplete or abandoned attempt: left alone it would start a sign-in
         // on every launch and raise Apple's verification-code prompt unasked.
@@ -1591,11 +1600,12 @@ ipcMain.once('app:ui-ready', async () => {
             delete store.drm_email; delete store.drm_password; delete store.drm_verified;
             _storeDirty = true; _storeFlush();
             console.log('[Kapple Music] Removed saved sign-in details that never completed a sign-in');
+            _autoAuthDone = true;
             return;
         }
         // Only the email was kept (the password is remembered when the user asks for it): it just
         // pre-fills the sign-in form, there is nothing to sign in with.
-        if (!store.drm_password) return;
+        if (!store.drm_password) { _autoAuthDone = true; return; }
         // Give the engine a moment to load hybris and emit its initial DRM state.
         await new Promise(r => setTimeout(r, 3500));
         const outcome = await autoAuthenticate({
@@ -1610,9 +1620,22 @@ ipcMain.once('app:ui-ready', async () => {
         });
         if (outcome === 'rejected') console.warn('[Kapple Music] Saved DRM credentials rejected — cleared');
         else if (outcome !== 'no-engine' && outcome !== 'has-session') console.log('[Kapple Music] DRM auto sign-in:', outcome);
+        // Retry once FairPlay libraries finish installing if setup failed or the engine wasn't up yet.
+        if (outcome !== 'kept' && outcome !== 'no-engine') _autoAuthDone = true;
     } catch (e) {
         console.warn('[Kapple Music] DRM auto-auth error:', e.message);
     }
+}
+
+// Auto-authenticate on startup when saved credentials exist, and check for app updates once.
+ipcMain.once('app:ui-ready', async () => {
+    _uiReadyFired = true;
+    setTimeout(() => {
+        if (win && !win.isDestroyed()) {
+            void startBackgroundUpdate(win, false, { download: false });
+        }
+    }, 1500);
+    await runAutoAuth();
 });
 
 // JSON request to the local engine (loopback TLS with its own self-signed certificate). Node's
@@ -1669,7 +1692,10 @@ const _MINI_CHANNELS = new Set(['miniplayer:toggle', 'miniplayer:expand', 'minip
 function _senderAllowed(event, channel) {
     const wc = event.sender;
     if (win && !win.isDestroyed() && wc === win.webContents) {
-        return _httpsHost(event.senderFrame?.url) === 'music.apple.com';
+        const u = event.senderFrame?.url;
+        if (_httpsHost(u) === 'music.apple.com') return true;
+        if (channel === 'downloads:list' && typeof u === 'string' && u.startsWith('file:') && u.includes('offline.html')) return true;
+        return false;
     }
     return _MINI_CHANNELS.has(channel) && miniWin && !miniWin.isDestroyed() && wc === miniWin.webContents;
 }
@@ -1764,6 +1790,234 @@ ipcMain.handle('dialog:choose-download-dir', async () => {
         } catch (e) { console.warn('[Kapple Music] could not record download folder:', e.message); }
     }
     return { canceled, filePaths };
+});
+ipcMain.handle('downloads:list', async () => {
+    let dir = path.join(os.homedir(), 'Music', 'Kapple-Music-Downloads');
+    try {
+        if (existsSync(EXPORT_PICKED_FILE)) {
+            const picked = readFileSync(EXPORT_PICKED_FILE, 'utf8').split('\n').filter(Boolean);
+            if (picked.length && existsSync(picked[picked.length - 1])) {
+                dir = picked[picked.length - 1];
+            }
+        }
+    } catch (_) {}
+    if (!existsSync(dir)) return [];
+    const results = [];
+    const mediaExts = new Set(['.m4a', '.mp4', '.flac', '.alac', '.aac', '.mp3']);
+    function scan(d, depth = 0) {
+        if (depth > 3 || results.length >= 200) return;
+        try {
+            const entries = readdirSync(d, { withFileTypes: true });
+            for (const e of entries) {
+                const full = path.join(d, e.name);
+                if (e.isDirectory()) {
+                    scan(full, depth + 1);
+                } else if (e.isFile()) {
+                    const ext = path.extname(e.name).toLowerCase();
+                    if (mediaExts.has(ext)) {
+                        results.push({ name: e.name, title: path.basename(e.name, ext), path: full });
+                    }
+                }
+            }
+        } catch (_) {}
+    }
+    scan(dir);
+    return results;
+});
+ipcMain.on('app:version', (event) => {
+    event.returnValue = app.getVersion();
+});
+ipcMain.handle('app:version', () => app.getVersion());
+let _updaterState = {
+    status: 'idle', // 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error' | 'dev-available'
+    info: null,
+    percent: 0,
+    readyUpdate: null,
+};
+let _updateCheckPromise = null;
+
+async function startBackgroundUpdate(targetWin, force = false, { download = true } = {}) {
+    if (_updaterState.status === 'downloading') {
+        return _updaterState;
+    }
+    if (_updaterState.status === 'ready' && !force) {
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('updater:available', { ..._updaterState.info, ready: true });
+        }
+        return _updaterState;
+    }
+    if (_updateCheckPromise) {
+        const res = await _updateCheckPromise;
+        if (!download || res.status !== 'available') return res;
+    }
+
+    const p = (async () => {
+        const prevStatus = _updaterState.status;
+        _updaterState.error = null;
+        try {
+            const needFetch = force || !_updaterState.info || _updaterState.status === 'idle' || _updaterState.status === 'error';
+            let info = _updaterState.info;
+            if (needFetch) {
+                _updaterState.status = 'checking';
+                info = await checkAppUpdate({
+                    currentVersion: app.getVersion(),
+                    netFetch: electronNet.fetch.bind(electronNet),
+                    force,
+                });
+                _updaterState.info = info;
+            }
+            if (!info?.hasUpdate) {
+                _updaterState.status = 'idle';
+                return _updaterState;
+            }
+
+            if (info.isDev) {
+                _updaterState.status = 'dev-available';
+                if (targetWin && !targetWin.isDestroyed() && (force || prevStatus !== 'dev-available')) {
+                    targetWin.webContents.send('updater:available', { ...info, isDev: true });
+                }
+                return _updaterState;
+            }
+
+            if (!download) {
+                _updaterState.status = 'available';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    if (force || prevStatus !== 'available') {
+                        targetWin.webContents.send('updater:available', { ...info, ready: false });
+                    }
+                    targetWin.webContents.send('updater:status', {
+                        status: 'available',
+                        hasUpdate: true,
+                        latestVersion: info.latestVersion,
+                        assetUrl: info.assetUrl,
+                    });
+                }
+                return _updaterState;
+            }
+
+            if (!info.assetUrl) {
+                _updaterState.status = 'error';
+                _updaterState.error = 'No matching release asset found';
+                if (targetWin && !targetWin.isDestroyed()) {
+                    targetWin.webContents.send('updater:status', { status: 'error', version: info.latestVersion, error: _updaterState.error });
+                }
+                return _updaterState;
+            }
+
+            _updaterState.status = 'downloading';
+            _updaterState.percent = 0;
+            if (targetWin && !targetWin.isDestroyed()) {
+                targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: 0 });
+            }
+
+            const tmpDir = os.tmpdir();
+            const stagingPath = info.isAppImage
+                ? `${process.env.APPIMAGE}.update-${Date.now()}`
+                : path.join(tmpDir, `kapple-update-${info.latestVersion}-${Date.now()}.run`);
+
+            console.log(`[Kapple Music Updater] Downloading v${info.latestVersion} update in background to ${stagingPath}...`);
+            await downloadAsset({
+                assetUrl: info.assetUrl,
+                targetPath: stagingPath,
+                netFetch: electronNet.fetch.bind(electronNet),
+                onProgress: ({ downloaded, total }) => {
+                    const pct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
+                    _updaterState.percent = pct;
+                    if (targetWin && !targetWin.isDestroyed()) {
+                        targetWin.webContents.send('updater:status', { status: 'downloading', version: info.latestVersion, percent: pct });
+                    }
+                },
+            });
+
+            _updaterState.status = 'ready';
+            _updaterState.readyUpdate = {
+                version: info.latestVersion,
+                path: stagingPath,
+                mode: info.installMode,
+            };
+            console.log(`[Kapple Music Updater] Update v${info.latestVersion} downloaded and ready.`);
+
+            if (targetWin && !targetWin.isDestroyed()) {
+                targetWin.webContents.send('updater:status', { status: 'ready', version: info.latestVersion });
+                targetWin.webContents.send('updater:available', { ...info, ready: true });
+            }
+        } catch (err) {
+            _updaterState.status = 'error';
+            _updaterState.error = err.message;
+            console.error('[Kapple Music Updater] Background update failed:', err);
+            if (targetWin && !targetWin.isDestroyed()) {
+                targetWin.webContents.send('updater:status', {
+                    status: 'error',
+                    version: _updaterState.info?.latestVersion,
+                    error: err.message,
+                });
+            }
+        } finally {
+            if (_updateCheckPromise === p) _updateCheckPromise = null;
+        }
+        return _updaterState;
+    })();
+    _updateCheckPromise = p;
+    return p;
+}
+
+async function applyUpdate() {
+    if (_updaterState.readyUpdate) {
+        const { path: updatePath, mode } = _updaterState.readyUpdate;
+        if (!existsSync(updatePath)) {
+            _updaterState.status = 'error';
+            _updaterState.readyUpdate = null;
+            _updaterState.error = 'Downloaded update file is missing';
+        } else if (mode === 'appimage' && process.env.APPIMAGE) {
+            try {
+                renameSync(updatePath, process.env.APPIMAGE);
+                chmodSync(process.env.APPIMAGE, 0o755);
+                console.log(`[Kapple Music Updater] AppImage updated in-place to ${process.env.APPIMAGE}, relaunching...`);
+                app.relaunch({ execPath: process.env.APPIMAGE });
+                // Quit normally so before-quit stops the Go engine and flushes session state.
+                app.quit();
+                return { ok: true, relaunched: true };
+            } catch (err) {
+                _updaterState.status = 'error';
+                _updaterState.readyUpdate = null;
+                _updaterState.error = err.message;
+                console.error('[Kapple Music Updater] Failed to apply AppImage update:', err);
+            }
+        } else if (mode === 'installed') {
+            console.log(`[Kapple Music Updater] Applying installed package update via ${updatePath}, relaunching...`);
+            // Refresh FairPlay stubs and verify library checksums before relaunch.
+            const script = 'tail --pid="$1" -f /dev/null 2>/dev/null || sleep 1; "$2" --force >/dev/null 2>&1; rm -f "$2"; "$3" &';
+            spawn('bash', ['-c', script, '_', String(process.pid), updatePath, process.execPath], { detached: true, stdio: 'ignore' }).unref();
+            app.quit();
+            return { ok: true, relaunched: true };
+        }
+    }
+    const url = _updaterState.info?.releaseUrl || 'https://github.com/Kapy2003/Kapple_Music/releases/latest';
+    shell.openExternal(url);
+    return { ok: true, external: true };
+}
+
+function updaterStateSnapshot() {
+    return {
+        ..._updaterState.info,
+        status: _updaterState.status,
+        ready: _updaterState.status === 'ready',
+        downloading: _updaterState.status === 'downloading',
+        percent: _updaterState.percent,
+        error: _updaterState.error || _updaterState.info?.error,
+    };
+}
+
+ipcMain.handle('updater:check', async (_, force) => {
+    await startBackgroundUpdate(win, Boolean(force), { download: false });
+    return updaterStateSnapshot();
+});
+ipcMain.handle('updater:download', async () => {
+    await startBackgroundUpdate(win, false, { download: true });
+    return updaterStateSnapshot();
+});
+ipcMain.handle('updater:apply', async () => {
+    return applyUpdate();
 });
 const _VALID_PREF_KEYS = new Set(['persistLimitMB', 'persistTTLDays', 'prewarmLimitMB']);
 ipcMain.on('pref:set', (_, k, v) => {
@@ -2207,7 +2461,7 @@ ipcMain.on('mpris:update', (_, data) => {
     if (data.status) _lastMprisStatus = data.status;
     if (_reloadEngineOnPause && data.status && data.status !== 'Playing') {
         _reloadEngineOnPause = false;
-        engineLifecycle.reload();
+        reloadEngineForFairPlay();
     }
     if (data.metadata) _lastMprisMetadata = data.metadata;
     if (data.position != null) _lastMprisPosition = data.position;
@@ -2698,7 +2952,10 @@ function createMiniPlayer() {
     });
     miniWin.setAlwaysOnTop(true, 'floating');
     miniWin.loadFile(path.join(__dirname, 'miniplayer.html'));
-    miniWin.once('ready-to-show', () => {
+    let miniShown = false;
+    const showMini = () => {
+        if (miniShown || !miniWin || miniWin.isDestroyed()) return;
+        miniShown = true;
         miniWin.show();
         // Hide the main window (Apple's MiniPlayer replaces it) and ask the
         // renderer to push a full now-playing snapshot to the mini.
@@ -2714,7 +2971,9 @@ function createMiniPlayer() {
             volume: _lastMprisVolume,
         });
         try { win?.webContents.send('miniplayer:sync'); } catch (_) { }
-    });
+    };
+    miniWin.once('ready-to-show', showMini);
+    setTimeout(showMini, 1500);
     miniWin.on('closed', () => { miniWin = null; restoreMainFromMini(); });
 }
 
@@ -2780,6 +3039,46 @@ function createTray() {
         { type: 'separator' },
         { label: (miniWin && !miniWin.isDestroyed()) ? 'Hide Mini Player' : 'Mini Player', click: toggleMiniPlayer },
         { type: 'separator' },
+        {
+            label: _updaterState.status === 'ready'
+                ? `Restart to Apply Update (v${_updaterState.readyUpdate.version})`
+                : 'Check for Updates…',
+            click: async () => {
+                if (_updaterState.status === 'ready') {
+                    applyUpdate();
+                    return;
+                }
+                const st = await startBackgroundUpdate(win, true, { download: false });
+                if (st?.status === 'ready') {
+                    applyUpdate();
+                } else if (st?.status === 'downloading') {
+                    dialog.showMessageBox(win, {
+                        type: 'info',
+                        title: 'Downloading Update',
+                        message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
+                    });
+                } else if (st?.info?.hasUpdate) {
+                    const { response } = await dialog.showMessageBox(win, {
+                        type: 'question',
+                        buttons: ['Update', 'Not Now'],
+                        defaultId: 0,
+                        cancelId: 1,
+                        title: 'Update Available',
+                        message: `Kapple Music v${st.info.latestVersion} is available. Do you want to update now?`,
+                    });
+                    if (response === 0) {
+                        const dl = await startBackgroundUpdate(win, false, { download: true });
+                        if (dl?.status === 'ready' || st.info.isDev || !st.info.assetUrl) applyUpdate();
+                    }
+                } else {
+                    dialog.showMessageBox(win, {
+                        type: 'info',
+                        title: 'Up to Date',
+                        message: `Kapple Music v${app.getVersion()} is the latest version.`,
+                    });
+                }
+            },
+        },
         {
             label: 'Restart App',
             click: async () => {

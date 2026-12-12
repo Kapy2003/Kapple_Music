@@ -265,7 +265,34 @@ func (m *Master) VideoFallback(failed Variant) (Variant, bool) {
 	return best, found
 }
 
-var allowedCPCRe = regexp.MustCompile(`ALLOWED-CPC="([^"]*)"`)
+var (
+	allowedCPCRe   = regexp.MustCompile(`ALLOWED-CPC="([^"]*)"`)
+	mediaGroupIDRe = regexp.MustCompile(`(?:[:,]\s*)GROUP-ID="([^"]*)"`)
+	mediaNameRe    = regexp.MustCompile(`(?:[:,]\s*)NAME="([^"]*)"`)
+	mediaURIRe     = regexp.MustCompile(`(?:[:,]\s*)URI="([^"]*)"`)
+)
+
+// appendUnattachedMediaAlts parses standalone #EXT-X-MEDIA lines (m3u8 v0.12+ omits groups unreferenced by any EXT-X-STREAM-INF).
+func appendUnattachedMediaAlts(master string, add func(groupID, name, rawURI string)) {
+	for _, raw := range strings.Split(master, "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "#EXT-X-MEDIA:") {
+			continue
+		}
+		uriMatch := mediaURIRe.FindStringSubmatch(line)
+		if uriMatch == nil {
+			continue
+		}
+		var groupID, name string
+		if gm := mediaGroupIDRe.FindStringSubmatch(line); gm != nil {
+			groupID = gm[1]
+		}
+		if nm := mediaNameRe.FindStringSubmatch(line); nm != nil {
+			name = nm[1]
+		}
+		add(groupID, name, uriMatch[1])
+	}
+}
 
 // allowedCPCByURI maps each variant URI in a master playlist to its ALLOWED-CPC attribute. The m3u8 library does not
 // expose that attribute, so the EXT-X-STREAM-INF lines are read directly.
@@ -882,6 +909,22 @@ func parseMaster(base *url.URL, rawURL string, body []byte) (*Master, error) {
 	pl := from.(*m3u8.MasterPlaylist)
 	m := &Master{baseURL: base}
 	cpc := allowedCPCByURI(string(body))
+	seenAlt := make(map[Alternative]struct{})
+	addAlt := func(groupID, name, rawURI string) {
+		if rawURI == "" {
+			return
+		}
+		altURL, err := base.Parse(rawURI)
+		if err != nil {
+			return
+		}
+		a := Alternative{GroupID: groupID, Name: name, URI: altURL.String()}
+		if _, exists := seenAlt[a]; exists {
+			return
+		}
+		seenAlt[a] = struct{}{}
+		m.Alternatives = append(m.Alternatives, a)
+	}
 
 	for _, v := range pl.Variants {
 		if v == nil {
@@ -902,20 +945,12 @@ func parseMaster(base *url.URL, rawURL string, body []byte) (*Master, error) {
 			AllowedCPC:       cpc[v.URI],
 		})
 		for _, alt := range v.Alternatives {
-			if alt == nil || alt.URI == "" {
-				continue
+			if alt != nil {
+				addAlt(alt.GroupId, alt.Name, alt.URI)
 			}
-			altURL, err := base.Parse(alt.URI)
-			if err != nil {
-				continue
-			}
-			m.Alternatives = append(m.Alternatives, Alternative{
-				GroupID: alt.GroupId,
-				Name:    alt.Name,
-				URI:     altURL.String(),
-			})
 		}
 	}
+	appendUnattachedMediaAlts(string(body), addAlt)
 
 	return m, nil
 }

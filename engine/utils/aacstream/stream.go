@@ -53,8 +53,22 @@ func audioTimescale(init *mp4.InitSegment) uint64 {
 // fallback parameter. Apple Music AAC segments carry tfhd.DefaultSampleDuration=1024
 // (one AAC-LC frame) and no per-sample durations in trun, so passing timescale
 // (44100) would yield 44100×sampleCount ≈ 430 seconds instead of ~10 seconds.
+func trafTruns(traf *mp4.TrafBox) []*mp4.TrunBox {
+	if len(traf.Truns) > 0 {
+		return traf.Truns
+	}
+	if traf.Trun != nil {
+		return []*mp4.TrunBox{traf.Trun}
+	}
+	return nil
+}
+
 func fragDurationTicks(frag *mp4.Fragment) uint64 {
-	if frag.Moof == nil || frag.Moof.Traf == nil || frag.Moof.Traf.Trun == nil {
+	if frag.Moof == nil || frag.Moof.Traf == nil {
+		return 0
+	}
+	truns := trafTruns(frag.Moof.Traf)
+	if len(truns) == 0 {
 		return 0
 	}
 	var defaultSampleDuration uint32 = 1024 // AAC-LC: 1024 PCM samples per frame
@@ -63,7 +77,11 @@ func fragDurationTicks(frag *mp4.Fragment) uint64 {
 			defaultSampleDuration = d
 		}
 	}
-	return frag.Moof.Traf.Trun.Duration(defaultSampleDuration)
+	var total uint64
+	for _, trun := range truns {
+		total += trun.Duration(defaultSampleDuration)
+	}
+	return total
 }
 
 // patchFragTfdt patches the tfdt box of frag to accumulatedTfdt, updates
@@ -84,12 +102,17 @@ func patchFragTfdt(frag *mp4.Fragment, accumulatedTfdt, timescale uint64) uint64
 		tfdt := mp4.CreateTfdt(accumulatedTfdt)
 		tfdt.Version = 1
 		frag.Moof.Traf.Tfdt = tfdt
-		var newChildren []mp4.Box
+		newChildren := make([]mp4.Box, 0, len(frag.Moof.Traf.Children)+1)
+		inserted := false
 		for _, child := range frag.Moof.Traf.Children {
-			if child.Type() == "trun" {
+			if !inserted && child.Type() == "trun" {
 				newChildren = append(newChildren, tfdt)
+				inserted = true
 			}
 			newChildren = append(newChildren, child)
+		}
+		if !inserted {
+			newChildren = append(newChildren, tfdt)
 		}
 		frag.Moof.Traf.Children = newChildren
 	}
@@ -103,8 +126,12 @@ func patchFragTfdt(frag *mp4.Fragment, accumulatedTfdt, timescale uint64) uint64
 
 	newSize := frag.Moof.Size()
 	sizeDiff := int32(newSize) - int32(oldSize)
-	if sizeDiff != 0 && frag.Moof.Traf.Trun != nil && frag.Moof.Traf.Trun.HasDataOffset() {
-		frag.Moof.Traf.Trun.DataOffset += sizeDiff
+	if sizeDiff != 0 {
+		for _, trun := range trafTruns(frag.Moof.Traf) {
+			if trun.HasDataOffset() {
+				trun.DataOffset += sizeDiff
+			}
+		}
 	}
 
 	accumulatedTfdt += fragDurationTicks(frag)

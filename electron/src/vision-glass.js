@@ -220,26 +220,17 @@ sheet.replaceSync(`
 
   /* ── Collapsible sidebar ── */
   body.kapple-sidebar-collapsed nav.navigation,
-  body.kapple-sidebar-collapsed [data-testid="header"],
-  body.kapple-sidebar-collapsed .app-container > .header,
-  body.kapple-sidebar-collapsed .header,
-  body.kapple-sidebar-collapsed header,
-  body.kapple-sidebar-collapsed [class*="navigation__header"] {
+  body.kapple-sidebar-collapsed [data-testid="header"] {
     display: none !important;
     width: 0 !important;
     min-width: 0 !important;
     max-width: 0 !important;
-    height: 0 !important;
-    min-height: 0 !important;
-    max-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
     opacity: 0 !important;
     pointer-events: none !important;
     visibility: hidden !important;
-    -webkit-app-region: no-drag !important;
-    z-index: -99999 !important;
   }
   body.kapple-sidebar-collapsed,
   html:has(body.kapple-sidebar-collapsed) {
@@ -247,26 +238,14 @@ sheet.replaceSync(`
     --navigation-width: 0px !important;
     --web-navigation-sidebar-width: 0px !important;
   }
+  body.kapple-sidebar-collapsed .web-chrome,
+  body.kapple-sidebar-collapsed [class*="web-chrome"],
   body.kapple-sidebar-collapsed .app-container,
   body.kapple-sidebar-collapsed [data-testid="app-container"],
   body.kapple-sidebar-collapsed [class*="app-container"],
   body.kapple-sidebar-collapsed [class*="body-container"],
-  body.kapple-sidebar-collapsed [class*="web-chrome"] {
+  body.kapple-sidebar-collapsed [class*="content-container"] {
     grid-template-columns: 0px 1fr !important;
-    grid-template-areas: "structure-main-section structure-main-section" "structure-upsell structure-upsell" "structure-locale-switcher structure-locale-switcher" !important;
-  }
-  body.kapple-sidebar-collapsed .scrollable-page,
-  body.kapple-sidebar-collapsed [data-testid="main-section"],
-  body.kapple-sidebar-collapsed #scrollable-page {
-    grid-column: 1 / -1 !important;
-    padding-inline-start: 0px !important;
-    padding-left: 0px !important;
-    margin-left: 0px !important;
-    left: 0px !important;
-    transition: none !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    pointer-events: auto !important;
   }
   body.kapple-sidebar-collapsed main,
   body.kapple-sidebar-collapsed [role="main"] {
@@ -287,15 +266,38 @@ sheet.replaceSync(`
   #kapple-sidebar-floating-nav {
     display: none;
     position: fixed;
-    top: 14px;
-    left: 16px;
+    top: 12px;
+    left: 14px;
     z-index: 99999;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
-    -webkit-app-region: no-drag;
+    padding: 3px 6px;
+    background: rgba(20, 20, 22, 0.85);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 20px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    -webkit-app-region: no-drag !important;
+    pointer-events: auto !important;
+  }
+  #kapple-sidebar-floating-nav button,
+  #kapple-sidebar-floating-nav .kapple-nav-btn {
+    -webkit-app-region: no-drag !important;
+    pointer-events: auto !important;
   }
   body.kapple-sidebar-collapsed #kapple-sidebar-floating-nav {
     display: flex !important;
+  }
+  :fullscreen #kapple-sidebar-floating-nav,
+  :-webkit-full-screen #kapple-sidebar-floating-nav,
+  html:fullscreen #kapple-sidebar-floating-nav,
+  body:has(:fullscreen) #kapple-sidebar-floating-nav,
+  body:has(amp-playback-controls-exit)[data-kapple-fullscreen="true"] #kapple-sidebar-floating-nav,
+  body:has(amp-window-takeover)[data-kapple-fullscreen="true"] #kapple-sidebar-floating-nav,
+  body:has([data-testid="lyrics-fullscreen-modal"])[data-kapple-fullscreen="true"] #kapple-sidebar-floating-nav,
+  body.kapple-fullscreen #kapple-sidebar-floating-nav {
+    display: none !important;
   }
 
   /* ── Account button — strip pill, keep context menu ──
@@ -668,6 +670,7 @@ function _findInNavStack(stack, cursor, href) {
     // Floating navigation row for when the sidebar is collapsed
     const floatingNav = document.createElement('div');
     floatingNav.id = 'kapple-sidebar-floating-nav';
+    floatingNav.style.cssText = 'display:none;position:fixed;top:12px;left:14px;z-index:99999;gap:6px;align-items:center;padding:3px 6px;background:rgba(20,20,22,0.88);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.15);border-radius:20px;box-shadow:0 4px 16px rgba(0,0,0,0.5);-webkit-app-region:no-drag !important;pointer-events:auto !important;';
 
     const floatingSidebarBtn = document.createElement('button');
     floatingSidebarBtn.className = 'kapple-nav-btn';
@@ -690,26 +693,50 @@ function _findInNavStack(stack, cursor, href) {
     floatingFwd.disabled = true;
 
     floatingNav.append(floatingSidebarBtn, floatingBack, floatingFwd);
-    document.body.appendChild(floatingNav);
+    const MINI_SVG = `<svg viewBox="0 0 14 11" fill="none" stroke="currentColor" style="width:14px;height:11px"><rect x="0.75" y="0.75" width="12.5" height="9.5" rx="1.75" style="stroke-width:1;fill:none"/><rect x="7" y="5.5" width="6" height="4" rx="1" style="fill:currentColor;stroke:none"/></svg>`;
+    const floatingMiniBtn = document.createElement('button');
+    floatingMiniBtn.className = 'kapple-nav-btn';
+    floatingMiniBtn.innerHTML = MINI_SVG;
+    floatingMiniBtn.title = 'Mini Player (Ctrl+M)';
+    floatingMiniBtn.setAttribute('aria-label', 'Mini Player');
+    floatingMiniBtn.onclick = (e) => {
+        e.stopPropagation();
+        window.kappleBridge?.toggleMiniPlayer?.();
+    };
+    floatingNav.appendChild(floatingMiniBtn);
+    if (document.body) {
+        document.body.appendChild(floatingNav);
+    } else {
+        document.addEventListener('DOMContentLoaded', () => {
+            if (document.body && !document.getElementById('kapple-sidebar-floating-nav')) {
+                document.body.appendChild(floatingNav);
+            }
+        });
+    }
 
     function _syncSidebarDOM(collapsed) {
-        const header = document.querySelector('[data-testid="header"]') ||
-                       document.querySelector('.app-container > .header') ||
-                       document.querySelector('.header:has(nav)') ||
-                       document.querySelector('nav.navigation')?.parentElement;
-        if (header) {
+        const nav = document.querySelector('nav.navigation');
+        if (nav) {
             if (collapsed) {
-                header.style.setProperty('display', 'none', 'important');
-                header.style.setProperty('pointer-events', 'none', 'important');
-                header.style.setProperty('-webkit-app-region', 'no-drag', 'important');
-                header.style.setProperty('width', '0px', 'important');
-                header.style.setProperty('visibility', 'hidden', 'important');
+                nav.style.setProperty('display', 'none', 'important');
+                nav.style.setProperty('pointer-events', 'none', 'important');
+                nav.style.setProperty('-webkit-app-region', 'no-drag', 'important');
+                nav.style.setProperty('width', '0px', 'important');
+                nav.style.setProperty('visibility', 'hidden', 'important');
             } else {
-                header.style.removeProperty('display');
-                header.style.removeProperty('pointer-events');
-                header.style.removeProperty('-webkit-app-region');
-                header.style.removeProperty('width');
-                header.style.removeProperty('visibility');
+                nav.style.removeProperty('display');
+                nav.style.removeProperty('pointer-events');
+                nav.style.removeProperty('-webkit-app-region');
+                nav.style.removeProperty('width');
+                nav.style.removeProperty('visibility');
+            }
+        }
+        if (floatingNav) {
+            const isFS = document.body ? (document.body.classList.contains('kapple-fullscreen') || document.body.hasAttribute('data-kapple-fullscreen')) : false;
+            if (collapsed && !isFS) {
+                floatingNav.style.setProperty('display', 'flex', 'important');
+            } else {
+                floatingNav.style.setProperty('display', 'none', 'important');
             }
         }
     }
@@ -747,6 +774,10 @@ function _findInNavStack(stack, cursor, href) {
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 's' || e.key === 'S' || e.key === 'b' || e.key === 'B')) {
             e.preventDefault();
             toggleSidebar();
+        }
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'm' || e.key === 'M')) {
+            e.preventDefault();
+            window.kappleBridge?.toggleMiniPlayer?.();
         }
     });
 
@@ -802,9 +833,84 @@ function _findInNavStack(stack, cursor, href) {
     if (_findNavHeader()) attach();
     else navWatcher.observe(document.documentElement, { childList: true, subtree: true });
 
+    const checkFullscreenState = () => {
+        let isFS = Boolean(document.fullscreenElement);
+
+        if (!isFS) {
+            const awk = document.querySelector('apple-music-video-player')?.shadowRoot;
+            const container = awk?.querySelector('.container.takeover.show');
+            if (container && container.offsetHeight > 0) {
+                const exitBtn = awk?.querySelector('amp-playback-controls-exit');
+                if (exitBtn && exitBtn.offsetHeight > 0 && typeof window.getComputedStyle === 'function' && window.getComputedStyle(exitBtn).visibility !== 'hidden') {
+                    isFS = true;
+                }
+            }
+        }
+
+        if (!isFS) {
+            const lyricsModal = document.querySelector('[data-testid="lyrics-fullscreen-modal"]');
+            if (lyricsModal && typeof window.getComputedStyle === 'function') {
+                const st = window.getComputedStyle(lyricsModal);
+                const rect = lyricsModal.getBoundingClientRect();
+                if (st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.5 && rect.height > window.innerHeight * 0.5) {
+                    const hasLyrics = lyricsModal.querySelector('amp-playback-controls-progress, amp-lyrics, [class*="lyrics"]');
+                    if (hasLyrics) {
+                        isFS = true;
+                    }
+                }
+            }
+        }
+
+        if (!isFS && typeof document.elementsFromPoint === 'function') {
+            const els = document.elementsFromPoint(24, 24);
+            for (const el of els) {
+                if (el.closest && (el.closest('#kapple-sidebar-floating-nav') || el.closest('#kapple-nav-buttons') || el.closest('nav.navigation'))) continue;
+                if (el.closest && el.closest('amp-playback-controls-exit')) {
+                    const exit = el.closest('amp-playback-controls-exit');
+                    if (exit && exit.offsetHeight > 0 && typeof window.getComputedStyle === 'function') {
+                        const st = window.getComputedStyle(exit);
+                        if (st.display !== 'none' && st.visibility !== 'hidden' && parseFloat(st.opacity || '1') > 0.5) {
+                            isFS = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (document.body) {
+            document.body.classList.toggle('kapple-fullscreen', isFS);
+            if (isFS) {
+                document.body.setAttribute('data-kapple-fullscreen', 'true');
+            } else {
+                document.body.removeAttribute('data-kapple-fullscreen');
+            }
+        }
+
+        if (floatingNav) {
+            const collapsed = document.body ? document.body.classList.contains('kapple-sidebar-collapsed') : false;
+            if (isFS || !collapsed) {
+                floatingNav.style.setProperty('display', 'none', 'important');
+            } else {
+                floatingNav.style.setProperty('display', 'flex', 'important');
+            }
+        }
+    };
+    document.addEventListener('fullscreenchange', checkFullscreenState);
+    window.addEventListener('resize', checkFullscreenState);
+
     // Re-attach if SPA navigation removes and recreates the nav element
     new MutationObserver(() => {
         if (!document.getElementById('kapple-nav-buttons') && _findNavHeader()) attach();
-        if (document.body.classList.contains('kapple-sidebar-collapsed')) _syncSidebarDOM(true);
+        if (document.body && (!floatingNav.isConnected || !document.getElementById('kapple-sidebar-floating-nav'))) {
+            document.body.appendChild(floatingNav);
+        }
+        if (document.adoptedStyleSheets && !document.adoptedStyleSheets.includes(sheet)) {
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        }
+        const collapsed = document.body ? document.body.classList.contains('kapple-sidebar-collapsed') : false;
+        _syncSidebarDOM(collapsed);
+        checkFullscreenState();
     }).observe(document.documentElement, { childList: true, subtree: true });
+    setInterval(checkFullscreenState, 500);
 })();

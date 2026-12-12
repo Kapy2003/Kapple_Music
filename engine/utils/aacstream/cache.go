@@ -178,12 +178,20 @@ func (c *SegmentCache) Put(url string, data []byte) {
 	copy(buf[:32], hash[:])
 	copy(buf[32:], data)
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf, 0600); err != nil {
+	// Unique temp path avoids racing concurrent Put calls for the same URL.
+	f, err := os.CreateTemp(filepath.Dir(path), key+".tmp-*")
+	if err != nil {
+		return
+	}
+	tmp := f.Name()
+	_, wErr := f.Write(buf)
+	cErr := f.Close()
+	if wErr != nil || cErr != nil {
+		_ = os.Remove(tmp)
 		return
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return
 	}
 

@@ -14,13 +14,13 @@ export const STALE_DAYS = 14;
 // Live state. A rule that would touch one of these (or anything inside) is dropped.
 export const PROTECTED = [
     'kapple-store.enc', 'electron-prefs.json', 'eq.json', 'mv-dec.key', 'hrtf.wav',
-    'kappleplay', 'drm/files', 'engine-data', 'electron-session',
+    'kappleplay', 'drm/files', 'drm/rootfs', 'engine-data', 'electron-session',
 ];
 
 // Written by the hybris/Android-wrapper era or by earlier app names; nothing reads them now.
 export const OBSOLETE = [
     'wrapper', 'wrapper-data', 'webview-data',
-    'drm/rootfs', 'drm/hybris-linker', 'drm/drm-rootless', 'drm/drm-native',
+    'drm/hybris-linker', 'drm/drm-rootless', 'drm/drm-native',
 ];
 
 // Chromium profile entries that sit at the config root from before userData moved to

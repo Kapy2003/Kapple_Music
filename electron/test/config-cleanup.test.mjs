@@ -23,11 +23,13 @@ function file(root, rel, { size = 10, ageDays = 0 } = {}) {
 test('live state is never removed, however old', () => {
     const r = mk();
     for (const rel of ['kapple-store.enc', 'electron-prefs.json', 'eq.json', 'mv-dec.key', 'kappleplay/device_private_key',
-        'kappleplay/device_client_id_blob', 'drm/files/MUSIC_TOKEN', 'drm/files/mpl_db/x', 'engine-data/config.yaml',
+        'kappleplay/device_client_id_blob', 'drm/files/MUSIC_TOKEN', 'drm/files/mpl_db/x',
+        'drm/rootfs/system/lib64/libCoreFP.so', 'engine-data/config.yaml',
         'electron-session/Partitions/apple-music/Cookies']) file(r, rel, { ageDays: 400 });
     runCleanup(r, { now: NOW });
     for (const rel of ['kapple-store.enc', 'electron-prefs.json', 'eq.json', 'mv-dec.key', 'kappleplay/device_private_key',
-        'kappleplay/device_client_id_blob', 'drm/files/MUSIC_TOKEN', 'drm/files/mpl_db/x', 'engine-data/config.yaml',
+        'kappleplay/device_client_id_blob', 'drm/files/MUSIC_TOKEN', 'drm/files/mpl_db/x',
+        'drm/rootfs/system/lib64/libCoreFP.so', 'engine-data/config.yaml',
         'electron-session/Partitions/apple-music/Cookies']) assert.ok(existsSync(path.join(r, rel)), rel);
     rmSync(r, { recursive: true });
 });
@@ -35,9 +37,10 @@ test('live state is never removed, however old', () => {
 test('obsolete wrapper-era directories are removed', () => {
     const r = mk();
     file(r, 'wrapper/rootfs/data/x'); file(r, 'wrapper-data/rootfs/y'); file(r, 'webview-data/z');
-    file(r, 'drm/rootfs/system/a'); file(r, 'drm/hybris-linker/b'); file(r, 'drm/files/MUSIC_TOKEN');
+    file(r, 'drm/rootfs/system/lib64/libCoreFP.so'); file(r, 'drm/hybris-linker/b'); file(r, 'drm/files/MUSIC_TOKEN');
     const res = runCleanup(r, { now: NOW });
-    for (const rel of ['wrapper', 'wrapper-data', 'webview-data', 'drm/rootfs', 'drm/hybris-linker']) assert.ok(!existsSync(path.join(r, rel)), rel);
+    for (const rel of ['wrapper', 'wrapper-data', 'webview-data', 'drm/hybris-linker']) assert.ok(!existsSync(path.join(r, rel)), rel);
+    assert.ok(existsSync(path.join(r, 'drm/rootfs/system/lib64/libCoreFP.so')));
     assert.ok(existsSync(path.join(r, 'drm/files/MUSIC_TOKEN')));
     assert.equal(res.errors, 0);
     rmSync(r, { recursive: true });

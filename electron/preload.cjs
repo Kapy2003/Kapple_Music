@@ -76,6 +76,13 @@ const IS_APPLE = location.protocol === 'https:' &&
 // Signal that the app UI is ready to show (called from world 0 after DOM is populated).
 contextBridge.exposeInMainWorld('kappleReady', () => ipcRenderer.send('app:ui-ready'));
 
+const IS_OFFLINE = location.protocol === 'file:' && location.pathname.endsWith('offline.html');
+if (IS_OFFLINE) {
+    contextBridge.exposeInMainWorld('offlineBridge', {
+        getDownloads: () => ipcRenderer.invoke('downloads:list'),
+    });
+}
+
 // The bridge reaches prefs, files and the engine; expose it only to the page the
 // injected bundles run on, never to whatever origin the window navigates to.
 if (IS_APPLE_MUSIC) {
@@ -148,6 +155,19 @@ if (IS_APPLE_MUSIC) {
     onFlushAndQuit:   (cb)    => ipcRenderer.on('app:flush-and-quit', () => cb()),
     // Deep link navigation — fires when the user opens an Apple Music or kapple-music:// URL
     onOpenUrl:        (cb)    => ipcRenderer.on('kapple:open', (_, intent) => cb(intent)),
+    // OTA updater
+    appVersion:        (() => {
+        try { return ipcRenderer.sendSync('app:version') || ''; } catch (_) { return ''; }
+    })(),
+    updaterCheck:      (force) => ipcRenderer.invoke('updater:check', force),
+    updaterDownload:   ()      => ipcRenderer.invoke('updater:download'),
+    updaterApply:      (url)   => ipcRenderer.invoke('updater:apply', url),
+    onUpdateAvailable: (cb)    => ipcRenderer.on('updater:available', (_, info) => cb(info)),
+    onUpdateStatus: (cb) => {
+        const listener = (_, status) => cb(status);
+        ipcRenderer.on('updater:status', listener);
+        return () => ipcRenderer.removeListener('updater:status', listener);
+    },
     };
     contextBridge.exposeInMainWorld('kappleBridge', bridge);
 }
@@ -184,7 +204,8 @@ function injectAppleMusicStyles() {
         }
         button, a, input, select, textarea, [role="button"], [role="slider"], [role="search"],
         [class*="btn"], #kapple-settings-cog, #kapple-downloads-btn, #kapple-miniplayer-btn,
-        #kapple-nav-buttons, .web-chrome-playback-controls, .web-chrome-playback-lcd,
+        #kapple-nav-buttons, #kapple-sidebar-floating-nav, #kapple-sidebar-floating-nav *,
+        .web-chrome-playback-controls, .web-chrome-playback-lcd,
         .web-navigation__auth,
         body.kapple-sidebar-collapsed [data-testid="header"],
         body.kapple-sidebar-collapsed .header,

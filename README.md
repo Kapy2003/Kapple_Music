@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/banner.jpg" alt="Kapple Music Banner" width="100%"/>
+
 # Kapple Music
 
 [![GitHub release](https://img.shields.io/github/v/release/Kapy2003/Kapple_Music?include_prereleases&style=for-the-badge)](https://github.com/Kapy2003/Kapple_Music/releases/latest)
@@ -8,12 +10,10 @@
 
 An Apple Music desktop client for Linux — lossless audio (ALAC up to 192kHz), music videos, downloads, and a native-feeling visionOS glass UI.
 
-<div align="center">
-  <img src="assets/screenshots/Blur-preview.png" alt="Blur theme" width="49%"/>
-  <img src="assets/screenshots/Accented-preview.png" alt="Accent theme" width="49%"/>
 </div>
 
-</div>
+https://github.com/user-attachments/assets/fd0ad5e3-c5da-4722-96c0-22102a8e0fd0
+
 
 > [!IMPORTANT]
 > **Disclaimer**
@@ -41,6 +41,8 @@ An Apple Music desktop client for Linux — lossless audio (ALAC up to 192kHz), 
 - **AAC streaming** — dedicated MSE pipeline for AAC with accurate seek
 - **In-process DRM** — FairPlay runs inside the engine, with no helper process or local sockets
 - **Clean mode switching** — moving between lossless, AAC and music video stops the previous player first, so tracks never overlap
+- **Dolby Atmos** — spatial audio capability detection and session routing
+- **Offline player fallback** — standalone offline player page (`offline.html`) when network connectivity is lost
 - **Music Videos** — full MV playback with resolution selector (480p → 1080p), subtitles, fullscreen, and fast fragment-level seeking; H.264-preferred to avoid HEVC decode issues on Linux
 - **Audio quality badge** — shows codec, bit depth, and sample rate right in the player bar; click for full stream details
 
@@ -57,7 +59,7 @@ An Apple Music desktop client for Linux — lossless audio (ALAC up to 192kHz), 
 - **Album art theming** — album and playlist pages take their colours from the artwork, and follow the playing track
 - Save and share your own theme presets (export/import JSON)
 - Adjustable blur strength and sidebar opacity sliders
-- Collapsible sidebar with centered main content and smooth transition
+- Collapsible sidebar & floating nav — collapse the sidebar anytime (Ctrl+S); a floating glass navigation pill provides quick sidebar toggle, back/forward history navigation, and miniplayer access without cluttering full-screen lyrics or video takeovers
 - Light and dark mode support
 
 <div align="center">
@@ -67,15 +69,15 @@ An Apple Music desktop client for Linux — lossless audio (ALAC up to 192kHz), 
 <details open>
 <summary><b>Compositor &amp; blur details</b></summary>
 
-- Native `blur-behind` on KDE X11 (KWin) and KDE Wayland — no screen-share dialog
-- Hyprland wallpaper blur via `hyprpaper` / `swww`
-- Wallpaper blur on GNOME (read from desktop settings), with glass effect across Linux desktops
+- Native `blur-behind` on Hyprland (via `hyprpaper` / `swww`) and KDE X11 (KWin)
+- Solid dark background on KDE Wayland / GNOME to eliminate compositor transparency voids
 - Software blur fallback on X11 and Sway
 - Automatically switches to software blur if the GPU crashes
 
 </details>
 
 ### System Integration
+- **Background OTA Updater** — zero-dependency automatic background update checks and downloads via GitHub Releases; downloads new releases silently in the background for both portable AppImages and installed desktop builds, with instant 1-click in-place application from the toast notification, Settings dialog, or system tray menu
 - **MPRIS2** — play/pause, next/prev, seek, shuffle, and volume via D-Bus (works with KDE, GNOME shell, Waybar, etc.)
 
 <div align="center">
@@ -83,7 +85,7 @@ An Apple Music desktop client for Linux — lossless audio (ALAC up to 192kHz), 
 </div>
 
 - **Media keys** — hardware play/pause, next, and previous keys work even when the window is in the background (includes Bluetooth AVRCP)
-- **System tray** — minimize to tray; playback controls in the right-click menu
+- **System tray** — minimize to tray; playback controls and update checking in the right-click menu
 - **Mini player** — compact always-on-top now-playing window with track progress, volume control, favorite toggle, and quality badge
 - **Discord Rich Presence**, **Last.fm** and **ListenBrainz** scrobbling
 - **Wayland + X11** — tested on Hyprland, KDE Plasma, GNOME, and Sway
@@ -257,7 +259,7 @@ make dev         # Install dependencies, build bundles & engine, and launch the 
 
 ```bash
 # Arch
-sudo pacman -S vlc nodejs npm
+sudo pacman -S vlc nodejs npm go
 
 # Ubuntu/Debian
 sudo apt install vlc nodejs npm build-essential
@@ -390,6 +392,9 @@ Questions, bug reports, feature requests and polls live on the [Kapple Music Dis
 
 <details open>
 <summary>libraries and projects Kapple Music builds on</summary>
+
+**Inspiration & Acknowledgments**
+- [Adam-desktop](https://github.com/silentone12725/Adam-desktop) by SilentOne (`Copyright (c) 2026 SilentOne`, MIT License) — original inspiration and shared MIT-licensed components
 
 **Runtime**
 - [Electron](https://electronjs.org) — desktop shell

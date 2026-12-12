@@ -73,19 +73,18 @@ func TestSendFragKeyStartsWithFragmentZeroKey(t *testing.T) {
 	}
 }
 
-// All key URIs declared in the playlist (including key rotations at seg >= 2) are preserved without mutating input.
+// Like upstream, only the keys on segments 0 and 1 are used; later tags are ignored.
 func TestUpstreamKeyURIs(t *testing.T) {
 	in := []string{cbcsPrefetchKey, "skd://real", "", "skd://later"}
 	got := upstreamKeyURIs(in)
-	want := []string{cbcsPrefetchKey, "skd://real", "", "skd://later"}
+	want := []string{cbcsPrefetchKey, "skd://real", "", ""}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("key %d = %q, want %q", i, got[i], want[i])
 		}
 	}
-	got[1] = "mutated"
-	if in[1] != "skd://real" {
-		t.Fatal("upstreamKeyURIs must not share backing array with playlist slice")
+	if in[3] != "skd://later" {
+		t.Fatal("upstreamKeyURIs must not mutate the playlist's slice")
 	}
 	if len(upstreamKeyURIs([]string{"skd://only"})) != 1 || len(upstreamKeyURIs(nil)) != 0 {
 		t.Fatal("short inputs must keep their length")

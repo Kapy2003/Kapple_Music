@@ -223,12 +223,13 @@ func CBCSSource(adamID string, dialer CBCSDialer, fileURL string, keyURIs []stri
 	}
 }
 
-// upstreamKeyURIs clones the playlist's per-segment key URIs so all key changes
-// (prefetch, initial track key, and any mid-stream rotation) are preserved
-// without mutating the shared playlist slice.
+// upstreamKeyURIs keeps only the key tags on segments 0 (prefetch) and 1
+// (track content key), exactly like zhaarey/apple-music-downloader; later
+// EXT-X-KEY tags are ignored there and every remaining fragment decrypts with
+// the segment-1 key. Returns a copy so the shared playlist is never mutated.
 func upstreamKeyURIs(keyURIs []string) []string {
 	out := make([]string, len(keyURIs))
-	copy(out, keyURIs)
+	copy(out, keyURIs[:min(2, len(keyURIs))])
 	return out
 }
 

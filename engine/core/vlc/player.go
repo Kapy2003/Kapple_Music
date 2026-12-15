@@ -32,7 +32,24 @@ func New() (*Player, error) {
 }
 
 func newPlayer(applicationName, applicationID string) (*Player, error) {
-	inst := C.libvlc_new(0, nil)
+	// Give callback/HTTP media enough startup and network buffers before VLC
+	// begins decoding. This prevents the first few fragments from sounding
+	// sparse or sputtering on cold starts.
+	argvStrings := []string{
+		"--file-caching=3000",
+		"--network-caching=3000",
+		"--clock-jitter=0",
+	}
+	argv := make([]*C.char, len(argvStrings))
+	for i, option := range argvStrings {
+		argv[i] = C.CString(option)
+	}
+	defer func() {
+		for _, value := range argv {
+			C.free(unsafe.Pointer(value))
+		}
+	}()
+	inst := C.libvlc_new(C.int(len(argv)), &argv[0])
 	if inst == nil {
 		return nil, fmt.Errorf("vlc: libvlc_new failed — is libvlc.so.5 in LD_LIBRARY_PATH?")
 	}
@@ -104,7 +121,11 @@ func (p *Player) LoadSource(src Source) error {
 	C.libvlc_media_player_set_media(p.mp, media)
 	p.cur = cm
 	p.lastURL = ""
-	return p.playLocked()
+	if err := p.playLocked(); err != nil {
+		p.detachLocked()
+		return err
+	}
+	return nil
 }
 
 // detachLocked stops playback and frees the current callback source, if any.
@@ -161,16 +182,11 @@ func (p *Player) SetTime(posMs int64) {
 		return
 	}
 	state := C.libvlc_media_player_get_state(p.mp)
-	p.mu.Unlock()
 	if state == C.libvlc_Playing || state == C.libvlc_Paused {
-		p.mu.Lock()
-		if p.mp != nil {
-			C.libvlc_media_player_set_time(p.mp, C.libvlc_time_t(posMs))
-		}
+		C.libvlc_media_player_set_time(p.mp, C.libvlc_time_t(posMs))
 		p.mu.Unlock()
 		return
 	}
-	p.mu.Lock()
 	myGen := p.loadGen
 	p.mu.Unlock()
 	go func() {

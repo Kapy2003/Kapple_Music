@@ -21,6 +21,7 @@ import crypto from 'crypto';
 import { hasSessionBus, mprisRetryDelay, IS_LINUX, configRoot, engineFileName, engineLibEnv, discordIpcPaths, yamlStr } from './platform.mjs';
 import { parseLink, isLinkArg } from './deeplink.mjs';
 import { createLinkSchemeManager } from './link-schemes.mjs';
+import { availableDownloadRoots, isWithinAllowedRoots } from './flatpak-paths.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
@@ -36,6 +37,7 @@ import { checkAppUpdate, downloadAsset } from './updater.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const IS_FLATPAK = IS_LINUX && Boolean(process.env.FLATPAK_ID);
 
 // ── Persistence ──────────────────────────────────────────────────────────────
 // %APPDATA% on Windows; ~/.config elsewhere. See platform.mjs.
@@ -144,7 +146,7 @@ if (IS_LINUX) {
     // matches the desktop name we set.
     app.commandLine.appendSwitch('disable-features',
         'ExplicitSync,MediaSessionService,AudioServiceOutOfProcess,CalculateNativeWinOcclusion');
-    app.setDesktopName('kapple-music.desktop');
+    app.setDesktopName(`${process.env.FLATPAK_ID || 'kapple-music'}.desktop`);
 }
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -165,8 +167,9 @@ if (IS_LINUX) {
 // Sandbox detection: requires both unprivileged user namespaces AND a non-FUSE
 // root. AppImages use FUSE mounts that break the zygote sandbox startup even
 // when namespaces work, so we disable it whenever APPIMAGE is set.
-let _hasSandbox = IS_LINUX ? !process.env.APPIMAGE : true;
-if (IS_LINUX) {
+let _hasSandbox = IS_FLATPAK || !IS_LINUX || !process.env.APPIMAGE;
+// Zypak provides the Chromium sandbox when the app is packaged as a Flatpak.
+if (IS_LINUX && !IS_FLATPAK) {
     try { execFileSync('unshare', ['--user', '--pid', 'true'], { stdio: 'ignore' }); }
     catch { _hasSandbox = false; app.commandLine.appendSwitch('no-sandbox'); }
 }
@@ -205,11 +208,12 @@ function _dispatchDeepLink(raw) {
     }
 }
 
-// Register the custom kapple-music:// and kapple:// URI schemes so links open Kapple Music.
-// Music schemes are registered separately, per the user's choices (linkSchemes below).
-for (const scheme of ['kapple-music', 'kapple']) {
-    if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])]);
-    else app.setAsDefaultProtocolClient(scheme);
+// The Flatpak exports these schemes to the host through its desktop entry.
+if (!IS_FLATPAK) {
+    for (const scheme of ['kapple-music', 'kapple']) {
+        if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])]);
+        else app.setAsDefaultProtocolClient(scheme);
+    }
 }
 
 // Single-instance lock: if a second instance opens (e.g. user clicked a link
@@ -264,6 +268,45 @@ const _ffDir = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg')
 const ENGINE_DATA_DIR = path.join(CONFIG_DIR, 'engine-data');
 const EXPORT_PICKED_FILE = path.join(CONFIG_DIR, 'export-folders.txt');
 const ENGINE_PORT = 20025;
+
+let flatpakRoots;
+function flatpakDownloadRoots() {
+    if (!flatpakRoots) {
+        flatpakRoots = availableDownloadRoots([
+            process.env.XDG_MUSIC_DIR,
+            app.getPath('music'),
+            app.getPath('downloads'),
+            app.getPath('pictures'),
+        ], os.homedir());
+        if (!flatpakRoots.length) {
+            flatpakRoots.push(path.join(process.env.XDG_DATA_HOME || CONFIG_DIR, 'exports'));
+        }
+    }
+    return flatpakRoots;
+}
+
+function exportEnvironment() {
+    if (!IS_FLATPAK) return { KAPPLE_EXPORT_PICKED: EXPORT_PICKED_FILE };
+    const roots = flatpakDownloadRoots();
+    return {
+        XDG_MUSIC_DIR: roots[0],
+        KAPPLE_EXPORT_ROOTS: roots.join(path.delimiter),
+        KAPPLE_EXPORT_PICKED: '',
+    };
+}
+
+function defaultDownloadDir() {
+    const base = IS_FLATPAK
+        ? flatpakDownloadRoots()[0]
+        : process.env.XDG_MUSIC_DIR || path.join(os.homedir(), 'Music');
+    return path.join(base, 'Kapple-Music-Downloads');
+}
+
+function configuredDownloadDir(prefs) {
+    const dir = prefs['download-dir'];
+    if (typeof dir !== 'string' || !dir) return '';
+    return !IS_FLATPAK || isWithinAllowedRoots(dir, flatpakDownloadRoots()) ? dir : '';
+}
 
 // Debug output (verbose renderer logging and a log file) is on whenever the app was started
 // from a terminal, where someone can read it, or with KAPPLE_DEBUG=1. A launcher-started app has
@@ -390,7 +433,7 @@ const engineLifecycle = createEngineLifecycle({
             windowsHide: true,
             // Force Go's pure-Go DNS resolver to avoid CGO getaddrinfo SIGSEGV
             // when the engine makes HTTP requests to Apple's API servers.
-            env: { ...baseEnv, GODEBUG: 'netdns=go', KAPPLE_EXPORT_PICKED: EXPORT_PICKED_FILE, ...libEnv },
+            env: { ...baseEnv, GODEBUG: 'netdns=go', ...exportEnvironment(), ...libEnv },
         });
     },
     killDelay: 3000, // allow normal VLC teardown before forced termination
@@ -1740,7 +1783,11 @@ function _navigationAllowed(url) {
 }
 
 // ── IPC: prefs + view controls (used by settings panel) ─────────────────────
-ipcMain.handle('prefs:get', () => loadPrefs());
+ipcMain.handle('prefs:get', () => {
+    const prefs = loadPrefs();
+    if (IS_FLATPAK && prefs['download-dir']) prefs['download-dir'] = configuredDownloadDir(prefs);
+    return prefs;
+});
 
 // Returns the user-configured system power profile (performance/balanced/cool/quiet/…)
 // from the ACPI platform_profile sysfs node, or null if unavailable.
@@ -1777,31 +1824,49 @@ ipcMain.handle('store:delete', async (_, key) => {
     _storeFlush();
 });
 ipcMain.handle('dialog:choose-download-dir', async () => {
+    const prefs = loadPrefs();
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
         title: 'Choose Download Folder',
+        defaultPath: configuredDownloadDir(prefs) || path.dirname(defaultDownloadDir()),
         properties: ['openDirectory', 'createDirectory'],
     });
-    if (!canceled && filePaths[0]) {
-        // The engine confines exports to the home folder; a folder picked here is the
-        // user's own choice, so record it where only this process can write.
-        try {
-            const cur = existsSync(EXPORT_PICKED_FILE) ? readFileSync(EXPORT_PICKED_FILE, 'utf8').split('\n').filter(Boolean) : [];
-            if (!cur.includes(filePaths[0])) writeFileSync(EXPORT_PICKED_FILE, [...cur, filePaths[0]].slice(-8).join('\n') + '\n');
-        } catch (e) { console.warn('[Kapple Music] could not record download folder:', e.message); }
+    const dir = filePaths[0];
+    if (canceled || !dir) return { canceled: true, filePaths: [] };
+    if (IS_FLATPAK && !isWithinAllowedRoots(dir, flatpakDownloadRoots())) {
+        return { canceled: true, filePaths: [], error: 'Choose a folder inside Downloads, Music, or Pictures.' };
     }
-    return { canceled, filePaths };
+    try {
+        // The native engine accepts extra roots only from the trusted picker.
+        if (!IS_FLATPAK) {
+            if (dir !== dir.trim() || /[\r\n]/.test(dir)) throw new Error('This folder name cannot be saved.');
+            const cur = existsSync(EXPORT_PICKED_FILE) ? readFileSync(EXPORT_PICKED_FILE, 'utf8').split('\n').filter(Boolean) : [];
+            mkdirSync(CONFIG_DIR, { recursive: true });
+            writeFileAtomicSync(EXPORT_PICKED_FILE, [...cur.filter(p => p !== dir), dir].slice(-8).join('\n') + '\n');
+        }
+        savePrefs({ ...loadPrefs(), 'download-dir': dir });
+        return { canceled: false, filePaths: [dir] };
+    } catch (e) {
+        console.warn('[Kapple Music] could not record download folder:', e.message);
+        return { canceled: true, filePaths: [], error: 'Could not save this download folder.' };
+    }
+});
+ipcMain.handle('dialog:reset-download-dir', () => {
+    savePrefs({ ...loadPrefs(), 'download-dir': '' });
 });
 ipcMain.handle('downloads:list', async () => {
-    let dir = path.join(os.homedir(), 'Music', 'Kapple-Music-Downloads');
+    const prefs = loadPrefs();
+    const chosen = configuredDownloadDir(prefs);
+    let dir = chosen && existsSync(chosen) ? chosen : defaultDownloadDir();
     try {
-        if (existsSync(EXPORT_PICKED_FILE)) {
+        // Older versions used the picker history before saving a preference.
+        if (!IS_FLATPAK && prefs['download-dir'] === undefined && existsSync(EXPORT_PICKED_FILE)) {
             const picked = readFileSync(EXPORT_PICKED_FILE, 'utf8').split('\n').filter(Boolean);
             if (picked.length && existsSync(picked[picked.length - 1])) {
                 dir = picked[picked.length - 1];
             }
         }
     } catch (_) {}
-    if (!existsSync(dir)) return [];
+    if (!existsSync(dir) || (IS_FLATPAK && !isWithinAllowedRoots(dir, flatpakDownloadRoots()))) return [];
     const results = [];
     const mediaExts = new Set(['.m4a', '.mp4', '.flac', '.alac', '.aac', '.mp3']);
     function scan(d, depth = 0) {
@@ -1848,10 +1913,11 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
     }
     if (_updateCheckPromise) {
         const res = await _updateCheckPromise;
-        if (!download || res.status !== 'available') return res;
+        if (!download || res.status !== 'available' || res.info?.isFlatpak) return res;
+        return startBackgroundUpdate(targetWin);
     }
 
-    const p = (async () => {
+    const p = Promise.resolve().then(async () => {
         const prevStatus = _updaterState.status;
         _updaterState.error = null;
         try {
@@ -1879,18 +1945,13 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
                 return _updaterState;
             }
 
-            if (!download) {
+            if (!download || info.isFlatpak) {
                 _updaterState.status = 'available';
                 if (targetWin && !targetWin.isDestroyed()) {
                     if (force || prevStatus !== 'available') {
                         targetWin.webContents.send('updater:available', { ...info, ready: false });
                     }
-                    targetWin.webContents.send('updater:status', {
-                        status: 'available',
-                        hasUpdate: true,
-                        latestVersion: info.latestVersion,
-                        assetUrl: info.assetUrl,
-                    });
+                    targetWin.webContents.send('updater:status', { ...info, status: 'available' });
                 }
                 return _updaterState;
             }
@@ -1956,7 +2017,7 @@ async function startBackgroundUpdate(targetWin, force = false, { download = true
             if (_updateCheckPromise === p) _updateCheckPromise = null;
         }
         return _updaterState;
-    })();
+    });
     _updateCheckPromise = p;
     return p;
 }
@@ -2040,6 +2101,7 @@ ipcMain.on('view:bg-blur', (_, b) => {
 const _MAIN_OWNED_PREFS = new Set([
     'customCssPath', 'themePalette', 'themePresets', 'themeMode', 'themeAppearance',
     'themeNavBgAlpha', 'winAcrylic', 'zoomFactor', 'glassBlur', 'glassOpacity', 'bgBlur', 'linkSchemes', 'linkSchemesApplied', 'signedIn', 'themeVersion',
+    'download-dir',
 ]);
 const _tweakKeyRe = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 function _validTweak(k, v) {
@@ -2289,7 +2351,7 @@ function createMprisPlayer() {
             supportedUriSchemes: [],
             supportedMimeTypes: ['audio/mpeg', 'audio/flac'],
             supportedInterfaces: ['player'],
-            desktopEntry: 'kapple-music',
+            desktopEntry: process.env.FLATPAK_ID || 'kapple-music',
         });
         // Don't set any properties here. Every setter emits PropertiesChanged
         // over D-Bus. sessionBus() connects synchronously but the D-Bus auth
@@ -3058,6 +3120,19 @@ function createTray() {
                         message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
                     });
                 } else if (st?.info?.hasUpdate) {
+                    if (st.info.isFlatpak) {
+                        const { response } = await dialog.showMessageBox(win, {
+                            type: 'question',
+                            buttons: ['Open Release', 'Not Now'],
+                            defaultId: 0,
+                            cancelId: 1,
+                            title: 'Update Available',
+                            message: `Kapple Music v${st.info.latestVersion} is available.`,
+                            detail: 'Open the release page to download and install the new Flatpak bundle.',
+                        });
+                        if (response === 0) applyUpdate();
+                        return;
+                    }
                     const { response } = await dialog.showMessageBox(win, {
                         type: 'question',
                         buttons: ['Update', 'Not Now'],
@@ -3070,11 +3145,19 @@ function createTray() {
                         const dl = await startBackgroundUpdate(win, false, { download: true });
                         if (dl?.status === 'ready' || st.info.isDev || !st.info.assetUrl) applyUpdate();
                     }
+                } else if (st?.info?.error) {
+                    dialog.showMessageBox(win, {
+                        type: 'warning',
+                        title: 'Update Check Failed',
+                        message: st.info.error,
+                    });
                 } else {
                     dialog.showMessageBox(win, {
                         type: 'info',
                         title: 'Up to Date',
-                        message: `Kapple Music v${app.getVersion()} is the latest version.`,
+                        message: IS_FLATPAK
+                            ? 'No newer Flatpak bundle is available.'
+                            : `Kapple Music v${app.getVersion()} is the latest version.`,
                     });
                 }
             },

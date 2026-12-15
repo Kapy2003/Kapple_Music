@@ -6172,10 +6172,12 @@ window.kappleBridge?.onUpdateAvailable?.((info) => {
         return;
     }
     if (_dismissedUpdateVer === ver) return;
-    const directOpen = info.isDev || !info.assetUrl;
-    _showUpdateToast(`Update v${ver} available`, 'Update', (btn) => {
+    const directOpen = info.isDev || info.isFlatpak || !info.assetUrl;
+    const action = info.isFlatpak ? 'View Release' : 'Update';
+    _showUpdateToast(`Update v${ver} available`, action, (btn, hideToast) => {
         if (directOpen) {
             btn.textContent = 'Opening…';
+            if (info.isFlatpak) hideToast();
             window.kappleBridge?.updaterApply?.();
             return;
         }
@@ -10490,6 +10492,43 @@ window.kappleGetQueueInfo = function () {
         const { wrap, body: dlBody } = makeSection('Downloads');
         function makeIOSToggle(on, onChange) { return _kappleIOSToggle(on, onChange); }
         function makeMiniBtn(_, onClick) { return _kappleMiniBtn(onClick); }
+
+        const folderControls = document.createElement('div');
+        folderControls.style.cssText = 'display:flex;gap:6px;';
+        const chooseFolder = makeBtn('Choose…');
+        const resetFolder = makeBtn('Reset');
+        folderControls.append(chooseFolder, resetFolder);
+        const folderRow = makeRow('Download folder', folderControls, prefs['download-dir'] || 'Default location', false);
+        const folderStatus = folderRow.firstElementChild.lastElementChild;
+        folderStatus.style.overflowWrap = 'anywhere';
+        folderStatus.setAttribute('role', 'status');
+        resetFolder.disabled = !prefs['download-dir'];
+        async function setDownloadFolder(reset) {
+            chooseFolder.disabled = resetFolder.disabled = true;
+            try {
+                if (reset) {
+                    await window.kappleBridge.resetDownloadDir();
+                    prefs['download-dir'] = '';
+                } else {
+                    const result = await window.kappleBridge.chooseDownloadDir();
+                    if (result.canceled) {
+                        folderStatus.textContent = result.error || prefs['download-dir'] || 'Default location';
+                        return;
+                    }
+                    prefs['download-dir'] = result.filePaths[0];
+                }
+                folderStatus.textContent = prefs['download-dir'] || 'Default location';
+            } catch {
+                folderStatus.textContent = 'Could not save the download folder.';
+            } finally {
+                chooseFolder.disabled = false;
+                resetFolder.disabled = !prefs['download-dir'];
+            }
+        }
+        chooseFolder.onclick = () => setDownloadFolder(false);
+        resetFolder.onclick = () => setDownloadFolder(true);
+        dlBody.appendChild(folderRow);
+
         // Lossless and hi-res options require DRM AND lossless pref enabled.
         const losslessAllowed = drmSignedIn && prefs['lossless-enabled'] !== false;
         let previewEl = null;
@@ -10786,17 +10825,19 @@ window.kappleGetQueueInfo = function () {
     }
 
     // Settings → Links: which URL schemes Kapple Music claims as the system handler (the list and the
-    // choices live in the main process; kapple-music:// is always on).
+    // choices live in the main process).
     function _buildLinksSection() {
         const { wrap, body } = makeSection('Links');
         const intro = document.createElement('div');
         intro.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.42);line-height:1.5;padding:2px 0 10px;';
-        intro.textContent = 'Choose which links open in Kapple Music. kapple-music:// links always work. Turning a scheme on makes Kapple Music the app your system uses for it, replacing Apple\'s Music app or another player for those links. Plain https://music.apple.com links open in your browser; turn on music:// and use the "Open in Music" button on the website to send them here.';
         body.appendChild(intro);
         const rows = document.createElement('div');
         body.appendChild(rows);
         const render = (list) => {
             rows.textContent = '';
+            intro.textContent = list.length
+                ? 'Choose which links open in Kapple Music. kapple-music:// links always work. Turning a scheme on makes Kapple Music the app your system uses for it, replacing Apple\'s Music app or another player for those links. Plain https://music.apple.com links open in your browser; turn on music:// and use the "Open in Music" button on the website to send them here.'
+                : 'The Flatpak registers kapple-music:// and kapple:// links through your desktop. Your system settings manage which app opens them.';
             let group = null;
             for (const s of list) {
                 if (s.group !== group) {
@@ -11082,8 +11123,10 @@ window.kappleGetQueueInfo = function () {
                         if (res) renderStatus(res);
                     }).catch(() => {});
                 };
-            } else if (st?.isDev && st?.hasUpdate) {
-                msg.textContent = `New release v${st.latestVersion} available on GitHub.`;
+            } else if ((st?.isDev || st?.isFlatpak) && st?.hasUpdate) {
+                msg.textContent = st.isFlatpak
+                    ? `Flatpak bundle v${st.latestVersion} is available on GitHub.`
+                    : `New release v${st.latestVersion} available on GitHub.`;
                 btn.textContent = 'View Release';
                 btn.disabled = false;
                 btn.onclick = () => window.kappleBridge?.updaterApply?.();
@@ -11128,7 +11171,9 @@ window.kappleGetQueueInfo = function () {
                     btn.textContent = 'Check for Updates';
                     btn.disabled = false;
                 } else {
-                    msg.textContent = 'Kapple Music is up to date.';
+                    msg.textContent = info?.isFlatpak
+                        ? 'No newer Flatpak bundle is available.'
+                        : 'Kapple Music is up to date.';
                     btn.textContent = 'Check for Updates';
                     btn.disabled = false;
                 }

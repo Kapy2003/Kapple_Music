@@ -2,7 +2,7 @@
 //   node --test electron/test/deeplink.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseLink, isLinkArg, APPLE_SCHEMES, SCHEME_GROUPS } from '../deeplink.mjs';
@@ -229,6 +229,24 @@ test('on Linux, disabling removes our mimeapps.list entries and keeps the others
 
 test('linuxDesktopId returns standard desktop file name', () => {
     assert.equal(linuxDesktopId(), 'kapple-music.desktop');
+    assert.equal(linuxDesktopId({ FLATPAK_ID: 'io.github.Kapy2003.KappleMusic' }), 'io.github.Kapy2003.KappleMusic.desktop');
+});
+
+test('Flatpak disables scheme toggles because its private mimeapps cannot change host defaults', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'kapple-flatpak-mime-'));
+    const st = prefsStore({ linkSchemes: [], linkSchemesApplied: [] });
+    const manager = createLinkSchemeManager({
+        app: fakeApp(), loadPrefs: st.load, savePrefs: st.save,
+        plat: 'linux', env: { FLATPAK_ID: 'io.github.Kapy2003.KappleMusic' }, home,
+    });
+
+    try {
+        assert.deepEqual(manager.list(), []);
+        assert.throws(() => manager.set('music', true), /unknown scheme/);
+        assert.equal(existsSync(path.join(home, '.config', 'mimeapps.list')), false);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
 });
 
 test('addSchemeAssociations puts Kapple Music first, keeps others, and is idempotent', () => {

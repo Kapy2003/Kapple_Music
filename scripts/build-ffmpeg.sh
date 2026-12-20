@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# build-ffmpeg.sh — regenerates third_party/ffmpeg, the prebuilt minimal FFmpeg that every
-# package bundles. Normal builds do NOT run this: the result is committed (Git LFS) and the
-# packaging scripts just copy it. Run it only to upgrade FFmpeg or change the component list.
+# build-ffmpeg.sh — regenerates third_party/ffmpeg (third_party/ffmpeg-arm64 on aarch64/arm64),
+# the prebuilt minimal FFmpeg that every package bundles. Normal builds do NOT run this: the
+# result is committed (Git LFS) and the packaging scripts just copy it. Run it only to upgrade
+# FFmpeg or change the component list.
 #
 # It is FFmpeg 9.0.2 built from the official source, inside the freedesktop SDK, as an LGPL build, with only what the app
 # uses, in two roles:
@@ -27,7 +28,10 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/scripts/ffmpeg-config.sh"   # pinned source + the component list, shared with build-ffmpeg-windows.sh
 VERSION=$FFMPEG_VERSION SHA256=$FFMPEG_SHA256 URL=$FFMPEG_URL
 WORK="$REPO/.ffmpeg-build"
-OUT="$REPO/third_party/ffmpeg"
+case "$(uname -m)" in
+    aarch64|arm64) OUT="$REPO/third_party/ffmpeg-arm64" ;;
+    *)             OUT="$REPO/third_party/ffmpeg" ;;
+esac
 JOBS="$(nproc 2>/dev/null || echo 4)"
 
 die() { echo "Error: $*" >&2; exit 1; }

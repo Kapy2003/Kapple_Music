@@ -72,11 +72,15 @@
         "to": "fairplay-libs.lock"
       },
       {
+        "from": "../drm/fairplay-libs-arm64.lock",
+        "to": "fairplay-libs-arm64.lock"
+      },
+      {
         "from": "../drm/stubs/out",
         "to": "android-stubs"
       },
       {
-        "from": "../drm/hybris-linker",
+        "from": "dist/resources/hybris-linker",
         "to": "hybris-linker"
       }
     ],
@@ -119,7 +123,7 @@
           "to": "vlc"
         },
         {
-          "from": "../third_party/ffmpeg",
+          "from": "dist/resources/ffmpeg",
           "to": "ffmpeg"
         }
       ]
@@ -137,5 +141,10 @@
   "optionalDependencies": {
     "mpris-service": "^2.1.2",
     "x11": "^2.3.0"
+  },
+  "allowScripts": {
+    "abstract-socket@2.1.1": true,
+    "electron-winstaller@5.4.0": true,
+    "esbuild@0.28.2": true
   }
 }

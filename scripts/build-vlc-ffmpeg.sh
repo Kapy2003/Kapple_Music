@@ -2,8 +2,9 @@
 # build-vlc-ffmpeg.sh — minimal FFmpeg libraries that match the system VLC's avcodec/avformat plugins.
 #
 # VLC's plugins link the FFmpeg that its distribution shipped (libavcodec.so.58 on Ubuntu 22.04), and only
-# a library with that exact soname loads. third_party/ffmpeg is FFmpeg 9 (.so.63), which matches the VLC on
-# a rolling distro but not on 22.04, where release packages must be built so they run on older systems.
+# a library with that exact soname loads. third_party/ffmpeg (third_party/ffmpeg-arm64 on arm64) is FFmpeg 9
+# (.so.63), which matches the VLC on a rolling distro but not on 22.04, where release packages must be built
+# so they run on older systems.
 # Bundling the distro's own libavcodec would drag in ~120 libraries (GTK, x265, librsvg: 145 MB), so build
 # the same FFmpeg version from the distro's source package with only the audio decoders the app uses,
 # LGPL, no external codec libraries (--disable-autodetect). The result sits next to VLC in the bundle.
@@ -11,15 +12,28 @@
 # Usage: scripts/build-vlc-ffmpeg.sh OUT_DIR
 # Source: the Debian/Ubuntu `ffmpeg` source package (security patches included). Set FFMPEG_SRC to an
 # already-unpacked source tree, or have deb-src enabled and apt-get update done (needs dpkg-dev).
-# Needs: gcc, make, nasm, patchelf, zlib1g-dev.
+# Needs: gcc, make, patchelf, zlib1g-dev (nasm on x86_64 only).
 
 set -euo pipefail
 
 OUT="${1:?usage: build-vlc-ffmpeg.sh OUT_DIR}"
 mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"   # absolute: the build below runs in a temporary directory
-PLUGINS="${KAPPLE_VLC_PLUGINS:-/usr/lib/x86_64-linux-gnu/vlc/plugins}"
+if [ -n "${KAPPLE_VLC_PLUGINS:-}" ]; then
+    PLUGINS="$KAPPLE_VLC_PLUGINS"
+else
+    m="$(gcc -print-multiarch 2>/dev/null || dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
+    if [ -n "$m" ] && [ -d "/usr/lib/$m/vlc/plugins" ]; then
+        PLUGINS="/usr/lib/$m/vlc/plugins"
+    else
+        PLUGINS="/usr/lib/x86_64-linux-gnu/vlc/plugins"
+    fi
+fi
 JOBS="$(nproc 2>/dev/null || echo 4)"
-for t in gcc make nasm patchelf; do command -v "$t" >/dev/null || { echo "error: '$t' is required" >&2; exit 1; }; done
+tools=(gcc make patchelf)
+case "$(uname -m)" in
+    x86_64|amd64|i?86) tools+=(nasm) ;;
+esac
+for t in "${tools[@]}"; do command -v "$t" >/dev/null || { echo "error: '$t' is required" >&2; exit 1; }; done
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

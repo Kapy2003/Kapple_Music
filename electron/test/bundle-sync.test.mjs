@@ -20,13 +20,14 @@ import path from 'node:path';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(dir, '..');
 const read = (p) => readFileSync(path.join(root, p), 'utf8');
+const DIST_DIR = process.arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked';
 
 // ── Verbatim-copy bundles: byte-equal with their source. ──
 for (const [src, bundle] of [['src/vision-glass.js', 'vision-bundle.js']]) {
     test(`bundle in sync: ${bundle} matches ${src}`, () => {
         assert.equal(read(bundle), read(src),
             `${bundle} is stale. Re-sync:\n  cp electron/${src} electron/${bundle}\n` +
-            `  cp electron/${src} electron/dist/linux-unpacked/resources/${bundle}`);
+            `  cp electron/${src} electron/dist/${DIST_DIR}/resources/${bundle}`);
     });
 }
 
@@ -45,7 +46,7 @@ test('engine-bundle.js is a valid injectable esbuild bundle', () => {
 });
 
 test('engine-bundle.js matches its dist copy', (t) => {
-    const distPath = 'dist/linux-unpacked/resources/engine-bundle.js';
+    const distPath = `dist/${DIST_DIR}/resources/engine-bundle.js`;
     let distText;
     try {
         distText = read(distPath);

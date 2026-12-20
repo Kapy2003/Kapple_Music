@@ -8,8 +8,9 @@
 #   1. libdrm_client.so   make -C drm             (C client, OpenSSL + libcurl only)
 #   2. engine             scripts/build-engine.sh (Go, CGO, kappleplay_backend)
 #   3. renderer bundles   scripts/build-renderer.sh
-#   4. VLC subset         scripts/bundle-vlc.sh (+ the prebuilt minimal FFmpeg, third_party/ffmpeg)
-#   5. electron-builder   --dir → linux-unpacked
+#   4. VLC subset         scripts/bundle-vlc.sh (+ the prebuilt minimal FFmpeg, third_party/ffmpeg or
+#                         third_party/ffmpeg-arm64 on aarch64/arm64)
+#   5. electron-builder   --dir → linux-unpacked (linux-arm64-unpacked on aarch64/arm64)
 #   6. verification       packaged files byte-equal to the fresh build
 #   7. self-extracting archive (tar | zstd)
 #
@@ -18,15 +19,28 @@
 #
 # Usage:
 #   ./scripts/build-installer.sh           # full build
-#   ./scripts/build-installer.sh --skip-eb # reuse electron/dist/linux-unpacked, refreshing
+#   ./scripts/build-installer.sh --skip-eb # reuse electron/dist/linux-unpacked
+#                                          # (linux-arm64-unpacked on aarch64/arm64), refreshing
 #                                          # the engine, libraries, bundles and VLC in it
-#   ./scripts/build-installer.sh --clean   # afterwards delete electron/dist/linux-unpacked
+#   ./scripts/build-installer.sh --clean   # afterwards delete the unpacked directories
 
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 ELECTRON="$REPO/electron"
 DRM="$REPO/drm"
+case "$(uname -m)" in
+    aarch64|arm64)
+        HYBRIS_DIR="$DRM/arm64"
+        FFMPEG_DIR="$REPO/third_party/ffmpeg-arm64"
+        EB_DIR="$ELECTRON/dist/linux-arm64-unpacked"
+        ;;
+    *)
+        HYBRIS_DIR="$DRM"
+        FFMPEG_DIR="$REPO/third_party/ffmpeg"
+        EB_DIR="$ELECTRON/dist/linux-unpacked"
+        ;;
+esac
 SKIP_EB=0
 CLEAN=0
 for arg in "$@"; do
@@ -77,8 +91,8 @@ done
 # `git lfs pull` would otherwise package garbage.
 real_binary() { [ -s "$1" ] && ! head -c 64 "$1" | grep -q 'git-lfs'; }
 for f in "$ELECTRON/icon.png" "$REPO/assets/tray-icon.png" \
-         "$REPO/third_party/ffmpeg/bin/ffmpeg" "$REPO/third_party/ffmpeg/lib/libavcodec.so.63" \
-         "$DRM/libhybris-core.so" "$DRM/hybris-linker/q.so"; do
+         "$FFMPEG_DIR/bin/ffmpeg" "$FFMPEG_DIR/lib/libavcodec.so.63" \
+         "$HYBRIS_DIR/libhybris-core.so" "$HYBRIS_DIR/hybris-linker/q.so"; do
     real_binary "$f" || die "$f is missing or an unresolved Git LFS pointer (run 'git lfs pull')"
 done
 
@@ -100,34 +114,35 @@ echo "[3/7] Building renderer bundles..."
 echo "[4/7] Bundling VLC..."
 "$REPO/scripts/bundle-vlc.sh"
 
-# ── 5. electron-builder: produce linux-unpacked ───────────────────────────────
+# ── 5. electron-builder: produce the unpacked directory ───────────────────────
 RES_SRC="$ELECTRON/dist/resources"
 if [ "$SKIP_EB" = "0" ]; then
     echo "[5/7] electron-builder --dir..."
-    # --dir produces linux-unpacked without packaging into an AppImage
+    # --dir produces linux-unpacked (or linux-<arch>-unpacked on non-x64) without packaging into an AppImage
     (cd "$ELECTRON" && node_modules/.bin/electron-builder --linux dir)
+    [ -d "$EB_DIR" ] || die "electron-builder did not produce $EB_DIR"
 else
     echo "[5/7] Skipping electron-builder (--skip-eb); refreshing the reused directory"
-    [ -d "$ELECTRON/dist/linux-unpacked" ] || die "electron/dist/linux-unpacked not found. Run without --skip-eb first."
-    R="$ELECTRON/dist/linux-unpacked/resources"
+    [ -d "$EB_DIR" ] || die "$EB_DIR not found. Run without --skip-eb first."
+    R="$EB_DIR/resources"
     cp "$RES_SRC/engine" "$RES_SRC/libdrm_client.so" "$R/"
     cp "$ELECTRON/icon.png" "$R/icon.png"
     cp "$ELECTRON/icon.svg" "$R/icon.svg"
     cp "$REPO/assets/tray-icon.png" "$R/tray-icon.png"
     rm -rf "$R/vlc" && cp -r "$RES_SRC/vlc" "$R/vlc"
-    rm -rf "$R/ffmpeg" && cp -a "$REPO/third_party/ffmpeg" "$R/ffmpeg"
-    rm -rf "$R/hybris-linker" && cp -r "$DRM/hybris-linker" "$R/hybris-linker"
+    rm -rf "$R/ffmpeg" && cp -a "$FFMPEG_DIR" "$R/ffmpeg"
+    rm -rf "$R/hybris-linker" && cp -r "$HYBRIS_DIR/hybris-linker" "$R/hybris-linker"
     # the renderer bundles were refreshed in step 3 (build-renderer.sh updates this directory)
 fi
-# electron-builder recreates linux-unpacked after build-renderer.sh refreshed it. Always ship fresh
+# electron-builder recreates the unpacked directory after build-renderer.sh refreshed it. Always ship fresh
 # external bundles: an upgrade extracts over an existing install, and main.mjs prefers these paths
 # over app.asar (including older copies left there).
 for b in engine-bundle.js engine-sse-bundle.js smart-cache-bundle.js vision-bundle.js; do
-    cp "$ELECTRON/$b" "$ELECTRON/dist/linux-unpacked/resources/$b"
+    cp "$ELECTRON/$b" "$EB_DIR/resources/$b"
 done
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-cp -r "$ELECTRON/dist/linux-unpacked" "$UNPACKED"
+cp -r "$EB_DIR" "$UNPACKED"
 RES="$UNPACKED/resources"
 
 # ── 6. Verify the package against the fresh build ────────────────────────────
@@ -136,7 +151,7 @@ for f in engine libdrm_client.so \
          vlc/libvlc.so.5 vlc/libvlccore.so.9 vlc/plugins vlc/libvlc_pulse.so.0 \
          ffmpeg/bin/ffmpeg ffmpeg/lib/libavcodec.so.63 ffmpeg/lib/libavutil.so.61 ffmpeg/lib/libavformat.so.63 \
          tray-icon.png icon.png icon.svg app.asar \
-         fetch-fairplay-libs.sh fairplay-libs.lock \
+         fetch-fairplay-libs.sh fairplay-libs.lock fairplay-libs-arm64.lock \
          android-stubs/libandroid.so android-stubs/libOpenSLES.so android-stubs/libdl.so \
          hybris-linker/q.so; do
     [ -e "$RES/$f" ] || die "packaged resources/$f missing — the installed app would not work"
@@ -149,8 +164,11 @@ same() { cmp -s "$1" "$2" || die "$3 in the package differs from the fresh build
 same "$RES_SRC/engine"           "$RES/engine"             "resources/engine"
 same "$ELECTRON/engine-bundle.js" "$RES/engine-bundle.js" "resources/engine-bundle.js"
 same "$DRM/libdrm_client.so"     "$RES/libdrm_client.so"   "resources/libdrm_client.so"
-same "$REPO/third_party/ffmpeg/bin/ffmpeg" "$RES/ffmpeg/bin/ffmpeg" "resources/ffmpeg/bin/ffmpeg"
-same "$REPO/third_party/ffmpeg/lib/libavcodec.so.63" "$RES/ffmpeg/lib/libavcodec.so.63" "resources/ffmpeg/lib/libavcodec.so.63"
+same "$HYBRIS_DIR/hybris-linker/q.so" "$RES/hybris-linker/q.so" "resources/hybris-linker/q.so"
+same "$DRM/fairplay-libs.lock" "$RES/fairplay-libs.lock" "resources/fairplay-libs.lock"
+same "$DRM/fairplay-libs-arm64.lock" "$RES/fairplay-libs-arm64.lock" "resources/fairplay-libs-arm64.lock"
+same "$FFMPEG_DIR/bin/ffmpeg" "$RES/ffmpeg/bin/ffmpeg" "resources/ffmpeg/bin/ffmpeg"
+same "$FFMPEG_DIR/lib/libavcodec.so.63" "$RES/ffmpeg/lib/libavcodec.so.63" "resources/ffmpeg/lib/libavcodec.so.63"
 
 # The engine must actually link the DRM library (a build without the kappleplay_backend tag has
 # no DRM and silently falls back to AAC-only), and find it next to itself.
@@ -201,8 +219,8 @@ chmod +x "$OUTFILE"
 rm -rf "$STAGE"
 if [ "$CLEAN" = 1 ]; then
     # electron-builder's unpacked output is an intermediate: the .run holds everything in it.
-    rm -rf "$ELECTRON/dist/linux-unpacked" "$ELECTRON/dist/"builder-*.y*ml
-    echo "Removed electron/dist/linux-unpacked (--clean)"
+    rm -rf "$ELECTRON/dist/linux-unpacked" "$ELECTRON"/dist/linux-*-unpacked "$ELECTRON/dist/"builder-*.y*ml
+    echo "Removed electron/dist/linux-unpacked and linux-*-unpacked (--clean)"
 fi
 
 SIZE=$(du -sh "$OUTFILE" | cut -f1)

@@ -10,7 +10,20 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$REPO/electron/dist/resources/vlc"
-LIBDIR="${KAPPLE_VLC_LIBDIR:-/usr/lib}"
+case "$(uname -m)" in
+    aarch64|arm64) FFMPEG_DIR="$REPO/third_party/ffmpeg-arm64" ;;
+    *)             FFMPEG_DIR="$REPO/third_party/ffmpeg" ;;
+esac
+if [ -n "${KAPPLE_VLC_LIBDIR:-}" ]; then
+    LIBDIR="$KAPPLE_VLC_LIBDIR"
+else
+    m="$(gcc -print-multiarch 2>/dev/null || dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
+    if [ -n "$m" ] && ls /usr/lib/"$m"/libvlc.so.5.* >/dev/null 2>&1; then
+        LIBDIR="/usr/lib/$m"
+    else
+        LIBDIR="/usr/lib"
+    fi
+fi
 SRC="${KAPPLE_VLC_PLUGINS:-$LIBDIR/vlc/plugins}"
 
 if [ "${1:-}" = "--force" ]; then
@@ -82,16 +95,17 @@ for need in access/libimem_plugin.so demux/libmp4_plugin.so audio_output/libpuls
     fi
 done
 
-# FFmpeg libraries matching this VLC's plugins, when third_party/ffmpeg (FFmpeg 9) does not: built by
-# scripts/build-vlc-ffmpeg.sh. They go next to libvlc, which LD_LIBRARY_PATH already covers.
+# FFmpeg libraries matching this VLC's plugins, when third_party/ffmpeg (or third_party/ffmpeg-arm64 on
+# arm64; FFmpeg 9) does not: built by scripts/build-vlc-ffmpeg.sh. They go next to libvlc, which
+# LD_LIBRARY_PATH already covers.
 FFMPEG_LIBDIR="${KAPPLE_VLC_FFMPEG_LIBDIR:-}"
 if [ -n "$FFMPEG_LIBDIR" ]; then
     cp -a "$FFMPEG_LIBDIR"/lib*.so.* "$DEST/"
 fi
 
 # Libraries the plugins link that other distros (and the Flatpak runtime) do not provide. The
-# FFmpeg libraries are not among them: they ship in third_party/ffmpeg (a minimal build whose
-# sonames match these plugins) and reach VLC through LD_LIBRARY_PATH.
+# FFmpeg libraries are not among them: they ship in third_party/ffmpeg (third_party/ffmpeg-arm64 on
+# arm64: a minimal build whose sonames match these plugins) and reach VLC through LD_LIBRARY_PATH.
 for lib in libvlc_pulse.so.0 libsoxr.so.0 libdvbpsi.so.10 libaribb24.so.0 liba52.so.0; do
     real=""
     for d in "$LIBDIR" "$LIBDIR/vlc"; do   # libvlc_pulse lives in the vlc subdirectory
@@ -107,7 +121,8 @@ done
 # Every library a bundled plugin links must resolve inside the bundle or be a library every
 # system has. FFmpeg and the support libraries above resolving from /usr/lib would work here and
 # fail on the next machine, so insist they come from the bundle.
-FFLIB="$REPO/third_party/ffmpeg/lib"
+[ -d "$FFMPEG_DIR" ] || { echo "error: $FFMPEG_DIR is missing (git lfs pull?)" >&2; exit 1; }
+FFLIB="$FFMPEG_DIR/lib"
 [ -d "$FFLIB" ] || { echo "error: $FFLIB is missing (git lfs pull?)" >&2; exit 1; }
 bad=0
 for plug in "$P/codec/libavcodec_plugin.so" "$P/demux/libavformat_plugin.so" "$P/audio_output/libpulse_plugin.so"; do

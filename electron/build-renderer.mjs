@@ -45,7 +45,8 @@ async function run() {
         }
     }
 
-    const unpacked = path.join(electronDir, 'dist', 'linux-unpacked', 'resources');
+    const unpacked = path.join(electronDir, 'dist',
+        process.arch === 'arm64' ? 'linux-arm64-unpacked' : 'linux-unpacked', 'resources');
     if (existsSync(unpacked)) {
         for (const f of ['engine-bundle.js', 'engine-sse-bundle.js', 'smart-cache-bundle.js', 'vision-bundle.js']) {
             copyFileSync(path.join(electronDir, f), path.join(unpacked, f));

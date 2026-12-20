@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"engine/core/diskcache"
+	"engine/core/media"
+	"engine/core/pipeline"
+	"engine/core/playback"
 )
 
 func TestInvalidateALACCacheRemovesOnlyALACFilesOnce(t *testing.T) {
@@ -66,6 +74,109 @@ func TestVLCEndpointsWithoutLibVLC(t *testing.T) {
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: status %d, want 503", name, rec.Code)
 		}
+	}
+}
+
+type precacheTestSource struct {
+	started chan struct{}
+	release chan struct{}
+	payload []byte
+}
+
+func (s *precacheTestSource) Stream(ctx context.Context, w io.Writer) error {
+	close(s.started)
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	_, err := w.Write(s.payload)
+	return err
+}
+
+type precacheTestProvider struct{ src *precacheTestSource }
+
+func (p *precacheTestProvider) Open(context.Context, media.OpenRequest) (*media.Session, error) {
+	return &media.Session{
+		Kind: "song",
+		Tracks: []media.Track{{
+			Kind:  pipeline.KindAudio,
+			Codec: pipeline.CodecALAC,
+			Open: func(context.Context) (*pipeline.Stream, error) {
+				return &pipeline.Stream{Kind: pipeline.KindAudio, Codec: pipeline.CodecALAC, Source: p.src}, nil
+			},
+		}},
+	}, nil
+}
+
+func TestPrecacheDownloadIsReadableByVLC(t *testing.T) {
+	dc, err := diskcache.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &precacheTestSource{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		payload: []byte("alac stream bytes"),
+	}
+	s := &APIServer{
+		pm:          playback.NewWithProvider(&precacheTestProvider{src: src}),
+		diskCache:   dc,
+		alac:        newALACGate(),
+		shutdownCtx: ctx,
+	}
+	sess, err := s.pm.Open(ctx, playback.OpenRequest{AssetID: "precache-vlc", Lossless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/playback/"+sess.ID+"/precache", nil)
+	req.SetPathValue("id", sess.ID)
+	rec := httptest.NewRecorder()
+	s.handlePlaybackPrecache(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("precache status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-src.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("precache download did not start")
+	}
+	released := false
+	defer func() {
+		if !released {
+			close(src.release)
+		}
+	}()
+	source, err := s.openVLCSource(sess.ID, sess.AssetID, sess.Codec)
+	if err != nil {
+		t.Fatalf("openVLCSource: %v", err)
+	}
+	if source == nil {
+		t.Fatal("openVLCSource returned nil during precache; VLC would fall back to the HTTP endpoint")
+	}
+	released = true
+	close(src.release)
+	got, err := io.ReadAll(source)
+	source.Close()
+	if err != nil {
+		t.Fatalf("read precache source: %v", err)
+	}
+	if string(got) != string(src.payload) {
+		t.Fatalf("precache source bytes = %q, want %q", got, src.payload)
+	}
+	f, ok := dc.Get(sess.AssetID, sess.Codec)
+	if !ok {
+		t.Fatal("precache did not commit the cache file")
+	}
+	defer f.Close()
+	cached, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cached) != string(src.payload) {
+		t.Fatalf("committed cache = %q, want %q", cached, src.payload)
 	}
 }
 

@@ -406,9 +406,10 @@ func (s *APIServer) startCacheDownload(id string, spw *diskcache.StreamingPutWri
 	}()
 }
 
-// handlePlaybackPrecache triggers a background disk-cache download for an ALAC
-// session so VLC can load it instantly on the next track change. Returns 202
-// immediately; the download runs in a detached goroutine.
+// handlePlaybackPrecache triggers a background streaming disk-cache download
+// for an ALAC session so VLC can read it while it downloads and load it
+// instantly on the next track change. Returns 202 immediately; the download
+// runs in a detached goroutine.
 func (s *APIServer) handlePlaybackPrecache(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, ok := s.pm.GetSession(id)
@@ -429,16 +430,16 @@ func (s *APIServer) handlePlaybackPrecache(w http.ResponseWriter, r *http.Reques
 	go func() {
 		defer cancel()
 		defer s.alac.done(id)
-		pw, err := s.diskCache.BeginPut(sess.AssetID, qualifier)
-		if err != nil || pw == nil {
+		spw, err := s.diskCache.BeginStreamingPut(sess.AssetID, qualifier)
+		if err != nil || spw == nil {
 			return
 		}
-		if err := s.pm.Stream(bgCtx, id, pipeline.KindAudio, s.alac.writer(bgCtx, id, pw)); err != nil {
-			pw.Discard()
+		if err := s.pm.Stream(bgCtx, id, pipeline.KindAudio, s.alac.writer(bgCtx, id, spw)); err != nil {
+			spw.Discard()
 			return
 		}
-		if err := pw.Commit(); err != nil {
-			pw.Discard()
+		if err := spw.Commit(); err != nil {
+			spw.Discard()
 			return
 		}
 		log.Printf("[precache] disk cache populated assetId=%s sessionId=%s", sess.AssetID, id)

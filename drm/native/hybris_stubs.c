@@ -186,20 +186,56 @@ static void rcc_kv_set(const void *key, const void *val, const char *name) {
 }
 
 /* one operator() per signature */
+/* Guest -> host callbacks. On x86-64 a non-trivial return value arrives through
+ * an explicit leading sret pointer (rdi). AAPCS64 passes that address in x8,
+ * which consumes no argument register, so the callable is in x0 and each real
+ * argument moves down one register. The aarch64 wrappers return the 24-byte
+ * object by value so the compiler reads x8 and writes the result there. */
+#if defined(__aarch64__)
+static union std_string rcc_op_get_cookie(void *self, void *url, long *dsid) {
+    union std_string r; (void)url; (void)dsid; rcc_ret_string(&r, "", 0);
+    rcc_log(((struct rcc_callable *)self)->name, NULL); return r;
+}
+#else
 static void *SYSV rcc_op_get_cookie(void *sret, void *self, void *url, long *dsid) { (void)url; (void)dsid; rcc_ret_string(sret, "", 0); rcc_log(((struct rcc_callable *)self)->name, NULL); return sret; }
+#endif
 static void SYSV rcc_op_void_str_long(void *self, void *s, long *l) { (void)s; (void)l; rcc_log(((struct rcc_callable *)self)->name, NULL); }
 static void SYSV rcc_op_void_str(void *self, void *s) { (void)s; rcc_log(((struct rcc_callable *)self)->name, NULL); }
 static void SYSV rcc_op_void(void *self) { rcc_log(((struct rcc_callable *)self)->name, NULL); }
 static void SYSV rcc_op_cookie_list(void *self, void *s, long *l, void *vec) { (void)s; (void)l; (void)vec; rcc_log(((struct rcc_callable *)self)->name, NULL); }
+#if defined(__aarch64__)
+static union std_string rcc_op_get_value(void *self, void *key) {
+    union std_string r; rcc_kv_get(&r, key, ((struct rcc_callable *)self)->name); return r;
+}
+#else
 static void *SYSV rcc_op_get_value(void *sret, void *self, void *key) { rcc_kv_get(sret, key, ((struct rcc_callable *)self)->name); return sret; }
+#endif
 static void SYSV rcc_op_set_value(void *self, void *key, void *val) { rcc_kv_set(key, val, ((struct rcc_callable *)self)->name); }
 static int SYSV rcc_op_bool(void *self) { rcc_log(((struct rcc_callable *)self)->name, NULL); return 0; }
+#if defined(__aarch64__)
+static union std_string rcc_op_account_value(void *self, long *dsid, void *key) {
+    union std_string r; (void)dsid; (void)key; rcc_ret_string(&r, "", 0);
+    rcc_log(((struct rcc_callable *)self)->name, NULL); return r;
+}
+static struct std_vector rcc_op_all_cookies(void *self, unsigned long *dsid) {
+    struct std_vector r; (void)dsid; memset(&r, 0, sizeof r);
+    rcc_log(((struct rcc_callable *)self)->name, NULL); return r;
+}
+#else
 static void *SYSV rcc_op_account_value(void *sret, void *self, long *dsid, void *key) { (void)dsid; (void)key; rcc_ret_string(sret, "", 0); rcc_log(((struct rcc_callable *)self)->name, NULL); return sret; }
 static void *SYSV rcc_op_all_cookies(void *sret, void *self, unsigned long *dsid) { (void)dsid; memset(sret, 0, 24); rcc_log(((struct rcc_callable *)self)->name, NULL); return sret; }
+#endif
 static void SYSV rcc_op_status(void *self, long *a, int *b, int *c, int *d) { (void)a; (void)b; (void)c; (void)d; rcc_log(((struct rcc_callable *)self)->name, NULL); }
 static void SYSV rcc_op_xtoken(void *self, long *dsid, void *tok) { (void)dsid; (void)tok; rcc_log(((struct rcc_callable *)self)->name, "(token received)"); }
 static long SYSV rcc_op_dsid(void *self) { rcc_log(((struct rcc_callable *)self)->name, NULL); return 0; }
+#if defined(__aarch64__)
+static union std_string rcc_op_play_integrity(void *self, void *s) {
+    union std_string r; (void)s; rcc_ret_string(&r, "", 0);
+    rcc_log(((struct rcc_callable *)self)->name, "(empty token)"); return r;
+}
+#else
 static void *SYSV rcc_op_play_integrity(void *sret, void *self, void *s) { (void)s; rcc_ret_string(sret, "", 0); rcc_log(((struct rcc_callable *)self)->name, "(empty token)"); return sret; }
+#endif
 static void SYSV rcc_op_proto_action(void *self, void *s, int *b) { (void)s; (void)b; rcc_log(((struct rcc_callable *)self)->name, NULL); }
 
 static void SYSV rcc_dtor_noop(void *self) { (void)self; }

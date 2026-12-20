@@ -13,6 +13,21 @@
 #include <stdint.h>
 #include "hybris_types.h"
 
+#if defined(__aarch64__)
+/* AAPCS64 returns non-trivial C++ objects (and aggregates larger than 16
+ * bytes) through the indirect-result register x8. The stubs below keep the
+ * x86-64 SysV ABI shape expected by main.c (an explicit leading out pointer),
+ * so on aarch64 the real callee is declared with a >16-byte return type to
+ * make the compiler load x8, then the result is copied to the out pointer. */
+struct a64_ret_sp {
+    struct shared_ptr value;
+    uint64_t pad;
+};
+struct a64_ret_ec {
+    uint64_t words[11]; /* StoreErrorCondition: 88 bytes, 8-byte aligned */
+};
+#endif
+
 extern int drm_lib_debug_enabled(void); /* drm_lib.c: KAPPLE_DRM_DEBUG */
 
 /* hybris public API (from libhybris-core.so) */
@@ -484,16 +499,30 @@ void hybris_init_callbacks(void) {
 /* ── function stubs ──────────────────────────────────────────────────────── */
 
 void _ZN20androidstoreservices30SVSubscriptionStatusMgrFactory6createEv(struct shared_ptr *out) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void) = NULL;
+    if (!fn) fn = sym("_ZN20androidstoreservices30SVSubscriptionStatusMgrFactory6createEv");
+    struct a64_ret_sp r = fn();
+    memcpy(out, &r.value, sizeof *out);
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*) = NULL;
     if (!fn) fn = sym("_ZN20androidstoreservices30SVSubscriptionStatusMgrFactory6createEv");
     fn(out);
+#endif
 }
 
 void _ZN20androidstoreservices27SVSubscriptionStatusMgrImpl33checkSubscriptionStatusFromSourceERKNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEEERKNS_23SVSubscriptionStatusMgr26SVSubscriptionStatusSourceE(
     struct shared_ptr *a, void *b, struct shared_ptr *c, int *d) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void*,struct shared_ptr*,int*) = NULL;
+    if (!fn) fn = sym("_ZN20androidstoreservices27SVSubscriptionStatusMgrImpl33checkSubscriptionStatusFromSourceERKNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEEERKNS_23SVSubscriptionStatusMgr26SVSubscriptionStatusSourceE");
+    struct a64_ret_sp r = fn(b,c,d);
+    memcpy(a, &r.value, sizeof *a);
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*,void*,struct shared_ptr*,int*) = NULL;
     if (!fn) fn = sym("_ZN20androidstoreservices27SVSubscriptionStatusMgrImpl33checkSubscriptionStatusFromSourceERKNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEEERKNS_23SVSubscriptionStatusMgr26SVSubscriptionStatusSourceE");
     fn(a,b,c,d);
+#endif
 }
 
 void _ZN17storeservicescore14RequestContext24setFairPlayDirectoryPathERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEE(void *obj, union std_string *path) {
@@ -530,25 +559,43 @@ void _ZN14FootHillConfig6configERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcE
 
 void _ZNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEE11make_sharedIJRNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEEEES3_DpOT_(
     struct shared_ptr *out, union std_string *str) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(union std_string*) = NULL;
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*,union std_string*) = NULL;
+#endif
     if (!fn && have_export("_ZNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEE11make_sharedIJRNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEEEES3_DpOT_")) fn = sym("_ZNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEE11make_sharedIJRNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEEEES3_DpOT_");
     if (!fn && !have_export("_ZNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEE11make_sharedIJRNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEEEES3_DpOT_")) {
         make_shared_manual(out, "_ZTVNSt6__ndk120__shared_ptr_emplaceIN17storeservicescore14RequestContextENS_9allocatorIS2_EEEE",
                            0x5e0, 0, construct_request_context, str);
         return;
     }
+#if defined(__aarch64__)
+    struct a64_ret_sp r = fn(str);
+    memcpy(out, &r.value, sizeof *out);
+#else
     fn(out,str);
+#endif
 }
 
 void _ZNSt6__ndk110shared_ptrIN20androidstoreservices28AndroidPresentationInterfaceEE11make_sharedIJEEES3_DpOT_(struct shared_ptr *out) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void) = NULL;
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*) = NULL;
+#endif
     if (!fn && have_export("_ZNSt6__ndk110shared_ptrIN20androidstoreservices28AndroidPresentationInterfaceEE11make_sharedIJEEES3_DpOT_")) fn = sym("_ZNSt6__ndk110shared_ptrIN20androidstoreservices28AndroidPresentationInterfaceEE11make_sharedIJEEES3_DpOT_");
     if (!fn && !have_export("_ZNSt6__ndk110shared_ptrIN20androidstoreservices28AndroidPresentationInterfaceEE11make_sharedIJEEES3_DpOT_")) {
         make_shared_manual(out, "_ZTVNSt6__ndk120__shared_ptr_emplaceIN20androidstoreservices28AndroidPresentationInterfaceENS_9allocatorIS2_EEEE",
                            0x120, 0x18, construct_presentation, NULL);
         return;
     }
+#if defined(__aarch64__)
+    struct a64_ret_sp r = fn();
+    memcpy(out, &r.value, sizeof *out);
+#else
     fn(out);
+#endif
 }
 
 void _ZN20androidstoreservices28AndroidPresentationInterface16setDialogHandlerEPFvlNSt6__ndk110shared_ptrIN17storeservicescore14ProtocolDialogEEENS2_INS_36AndroidProtocolDialogResponseHandlerEEEE(
@@ -574,14 +621,23 @@ void _ZN17storeservicescore14RequestContext24setPresentationInterfaceERKNSt6__nd
 
 void _ZNSt6__ndk110shared_ptrIN17storeservicescore16AuthenticateFlowEE11make_sharedIJRNS0_INS1_14RequestContextEEEEEES3_DpOT_(
     struct shared_ptr *out, struct shared_ptr *ctx) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(struct shared_ptr*) = NULL;
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*,struct shared_ptr*) = NULL;
+#endif
     if (!fn && have_export("_ZNSt6__ndk110shared_ptrIN17storeservicescore16AuthenticateFlowEE11make_sharedIJRNS0_INS1_14RequestContextEEEEEES3_DpOT_")) fn = sym("_ZNSt6__ndk110shared_ptrIN17storeservicescore16AuthenticateFlowEE11make_sharedIJRNS0_INS1_14RequestContextEEEEEES3_DpOT_");
     if (!fn) {
         make_shared_manual(out, "_ZTVNSt6__ndk120__shared_ptr_emplaceIN17storeservicescore16AuthenticateFlowENS_9allocatorIS2_EEEE",
                            0x100, 8, construct_auth_flow, ctx);
         return;
     }
+#if defined(__aarch64__)
+    struct a64_ret_sp r = fn(ctx);
+    memcpy(out, &r.value, sizeof *out);
+#else
     fn(out,ctx);
+#endif
 }
 
 void _ZN17storeservicescore16AuthenticateFlow3runEv(void *obj) {
@@ -644,18 +700,34 @@ void _ZN21SVFootHillSessionCtrl16getPersistentKeyERKNSt6__ndk112basic_stringIcNS
     struct shared_ptr *ret, void *obj,
     union std_string *a, union std_string *b, union std_string *c, union std_string *d,
     union std_string *e, union std_string *f, union std_string *g, union std_string *h) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void*,
+                      union std_string*,union std_string*,union std_string*,union std_string*,
+                      union std_string*,union std_string*,union std_string*,union std_string*) = NULL;
+    if (!fn) fn = sym("_ZN21SVFootHillSessionCtrl16getPersistentKeyERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEES8_S8_S8_S8_S8_S8_S8_");
+    struct a64_ret_sp r = fn(obj,a,b,c,d,e,f,g,h);
+    memcpy(ret, &r.value, sizeof *ret);
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*,void*,
                       union std_string*,union std_string*,union std_string*,union std_string*,
                       union std_string*,union std_string*,union std_string*,union std_string*) = NULL;
     if (!fn) fn = sym("_ZN21SVFootHillSessionCtrl16getPersistentKeyERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEES8_S8_S8_S8_S8_S8_S8_");
     fn(ret,obj,a,b,c,d,e,f,g,h);
+#endif
 }
 
 void _ZN21SVFootHillSessionCtrl14decryptContextERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKN11SVDecryptor15SVDecryptorTypeERKb(
     struct shared_ptr *ret, void *obj, union std_string *ckc) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void*,union std_string*) = NULL;
+    if (!fn) fn = sym("_ZN21SVFootHillSessionCtrl14decryptContextERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKN11SVDecryptor15SVDecryptorTypeERKb");
+    struct a64_ret_sp r = fn(obj,ckc);
+    memcpy(ret, &r.value, sizeof *ret);
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*,void*,union std_string*) = NULL;
     if (!fn) fn = sym("_ZN21SVFootHillSessionCtrl14decryptContextERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKN11SVDecryptor15SVDecryptorTypeERKb");
     fn(ret,obj,ckc);
+#endif
 }
 
 void _ZNSt6__ndk110shared_ptrI18SVFootHillPContextED2Ev(struct shared_ptr *sp) {
@@ -774,17 +846,31 @@ union std_string *_ZNK17storeservicescore14ProtocolButton5titleEv(void *obj) {
 }
 
 void _ZN17storeservicescore10DeviceGUID8instanceEv(struct shared_ptr *out) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void) = NULL;
+    if (!fn) fn = sym("_ZN17storeservicescore10DeviceGUID8instanceEv");
+    struct a64_ret_sp r = fn();
+    memcpy(out, &r.value, sizeof *out);
+#else
     static void (__attribute__((sysv_abi)) *fn)(struct shared_ptr*) = NULL;
     if (!fn) fn = sym("_ZN17storeservicescore10DeviceGUID8instanceEv");
     fn(out);
+#endif
 }
 
 void _ZN17storeservicescore10DeviceGUID9configureERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_RKjRKb(
     void *ret, void *obj, union std_string *id1, union std_string *id2,
     unsigned int *api, uint8_t *flag) {
+#if defined(__aarch64__)
+    static struct a64_ret_ec (*fn)(void*,union std_string*,union std_string*,unsigned int*,uint8_t*) = NULL;
+    if (!fn) fn = sym("_ZN17storeservicescore10DeviceGUID9configureERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_RKjRKb");
+    struct a64_ret_ec r = fn(obj,id1,id2,api,flag);
+    memcpy(ret, &r, sizeof r);
+#else
     static void (__attribute__((sysv_abi)) *fn)(void*,void*,union std_string*,union std_string*,unsigned int*,uint8_t*) = NULL;
     if (!fn) fn = sym("_ZN17storeservicescore10DeviceGUID9configureERKNSt6__ndk112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_RKjRKb");
     fn(ret,obj,id1,id2,api,flag);
+#endif
 }
 
 uint8_t _ZN13mediaplatform26DebugLogEnabledForPriorityENS_11LogPriorityE(void) {
@@ -823,9 +909,16 @@ CFG_SETTER(_ZN17storeservicescore20RequestContextConfig24setFairPlayDirectoryPat
 
 void _ZN17storeservicescore14RequestContext4initERKNSt6__ndk110shared_ptrINS_20RequestContextConfigEEE(
     void *obj, void *unused, struct shared_ptr *cfg) {
+#if defined(__aarch64__)
+    static struct a64_ret_ec (*fn)(void*,struct shared_ptr*) = NULL;
+    if (!fn) fn = sym("_ZN17storeservicescore14RequestContext4initERKNSt6__ndk110shared_ptrINS_20RequestContextConfigEEE");
+    struct a64_ret_ec r = fn(unused,cfg);
+    memcpy(obj, &r, sizeof r);
+#else
     static void (__attribute__((sysv_abi)) *fn)(void*,void*,struct shared_ptr*) = NULL;
     if (!fn) fn = sym("_ZN17storeservicescore14RequestContext4initERKNSt6__ndk110shared_ptrINS_20RequestContextConfigEEE");
     fn(obj,unused,cfg);
+#endif
 }
 
 void _ZN21RequestContextManager9configureERKNSt6__ndk110shared_ptrIN17storeservicescore14RequestContextEEE(struct shared_ptr *ctx) {
@@ -836,9 +929,17 @@ void _ZN21RequestContextManager9configureERKNSt6__ndk110shared_ptrIN17storeservi
 
 struct shared_ptr *_ZN22SVPlaybackLeaseManager12requestAssetERKmRKNSt6__ndk16vectorINS2_12basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEENS7_IS9_EEEERKb(
     void *obj, void *unused, unsigned long *adamId, struct std_vector *flavors, uint8_t *offline) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void*,unsigned long*,struct std_vector*,uint8_t*) = NULL;
+    if (!fn) fn = sym("_ZN22SVPlaybackLeaseManager12requestAssetERKmRKNSt6__ndk16vectorINS2_12basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEENS7_IS9_EEEERKb");
+    struct a64_ret_sp r = fn(unused,adamId,flavors,offline);
+    memcpy(obj, &r.value, sizeof(struct shared_ptr));
+    return (struct shared_ptr *)obj;
+#else
     static struct shared_ptr *(__attribute__((sysv_abi)) *fn)(void*,void*,unsigned long*,struct std_vector*,uint8_t*) = NULL;
     if (!fn) fn = sym("_ZN22SVPlaybackLeaseManager12requestAssetERKmRKNSt6__ndk16vectorINS2_12basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEENS7_IS9_EEEERKb");
     return fn(obj,unused,adamId,flavors,offline);
+#endif
 }
 
 int _ZNK23SVPlaybackAssetResponse13hasValidAssetEv(void *obj) {
@@ -857,32 +958,72 @@ int _ZNK23SVPlaybackAssetResponse9errorCodeEv(void *obj) {
     return fn(obj);
 }
 union std_string *_ZNK23SVPlaybackAssetResponse12errorMessageEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK23SVPlaybackAssetResponse12errorMessageEv");
+    union std_string r = fn(out);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZNK23SVPlaybackAssetResponse12errorMessageEv");
     return fn(obj,out);
+#endif
 }
 
 union std_string *_ZNK17storeservicescore13PlaybackAsset9URLStringEv(void *obj, uint8_t *out) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset9URLStringEv");
+    union std_string r = fn(out);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,uint8_t*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset9URLStringEv");
     return fn(obj,out);
+#endif
 }
 union std_string *_ZNK17storeservicescore13PlaybackAsset7flavorEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset7flavorEv");
+    union std_string r = fn(out);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset7flavorEv");
     return fn(obj,out);
+#endif
 }
 union std_string *_ZNK17storeservicescore13PlaybackAsset11downloadKeyEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset11downloadKeyEv");
+    union std_string r = fn(out);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset11downloadKeyEv");
     return fn(obj,out);
+#endif
 }
 
 union std_string *_ZNK17storeservicescore14RequestContext20storeFrontIdentifierERKNSt6__ndk110shared_ptrINS_6URLBagEEE(
     void *obj, void *unused, struct shared_ptr *urlbag) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*,struct shared_ptr*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore14RequestContext20storeFrontIdentifierERKNSt6__ndk110shared_ptrINS_6URLBagEEE");
+    union std_string r = fn(unused,urlbag);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,void*,struct shared_ptr*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore14RequestContext20storeFrontIdentifierERKNSt6__ndk110shared_ptrINS_6URLBagEEE");
     return fn(obj,unused,urlbag);
+#endif
 }
 
 void _ZN21SVFootHillSessionCtrl16resetAllContextsEv(void *obj) {
@@ -925,9 +1066,17 @@ void _ZN13mediaplatform11HTTPMessage11setBodyDataEPcm(void *obj, char *data, uns
 }
 
 void *_ZN17storeservicescore10DeviceGUID4guidEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZN17storeservicescore10DeviceGUID4guidEv");
+    struct a64_ret_sp r = fn(out);
+    memcpy(obj, &r.value, sizeof(struct shared_ptr));
+    return obj;
+#else
     static void *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZN17storeservicescore10DeviceGUID4guidEv");
     return fn(obj,out);
+#endif
 }
 
 char *_ZNK13mediaplatform4Data5bytesEv(void *data) {
@@ -1024,14 +1173,30 @@ struct std_vector _ZNK17storeservicescore12PurchaseItem6assetsEv(void *obj) {
     return fn(obj);
 }
 union std_string *_ZNK17storeservicescore13PurchaseAsset3URLEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore13PurchaseAsset3URLEv");
+    union std_string r = fn(out);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore13PurchaseAsset3URLEv");
     return fn(obj,out);
+#endif
 }
 union std_string *_ZNK17storeservicescore13PurchaseAsset11downloadKeyEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static union std_string (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore13PurchaseAsset11downloadKeyEv");
+    union std_string r = fn(out);
+    memcpy(obj, &r, sizeof r);
+    return (union std_string *)obj;
+#else
     static union std_string *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore13PurchaseAsset11downloadKeyEv");
     return fn(obj,out);
+#endif
 }
 #ifdef _WIN32
 struct native_error_code *_ZNK17storeservicescore19StoreErrorCondition9errorCodeEv(void *obj) {
@@ -1062,9 +1227,17 @@ union std_string *_ZNK17storeservicescore20AuthenticateResponse15customerMessage
     return fn(obj);
 }
 void *_ZN17storeservicescore14RequestContext8fairPlayEv(void *obj, void *out) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZN17storeservicescore14RequestContext8fairPlayEv");
+    struct a64_ret_sp r = fn(out);
+    memcpy(obj, &r.value, sizeof(struct shared_ptr));
+    return obj;
+#else
     static void *(__attribute__((sysv_abi)) *fn)(void*,void*) = NULL;
     if (!fn) fn = sym("_ZN17storeservicescore14RequestContext8fairPlayEv");
     return fn(obj,out);
+#endif
 }
 struct std_vector _ZN17storeservicescore8FairPlay21getSubscriptionStatusEv(void *obj) {
     static struct std_vector (__attribute__((sysv_abi)) *fn)(void*) = NULL;
@@ -1075,18 +1248,35 @@ struct std_vector _ZN17storeservicescore8FairPlay21getSubscriptionStatusEv(void 
 /* itun FairPlay decryption */
 struct std_vector *_ZNK17storeservicescore13PlaybackAsset5sinfsEv(
     struct std_vector *ret, void *playbackAsset) {
+#if defined(__aarch64__)
+    static struct std_vector (*fn)(void*) = NULL;
+    if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset5sinfsEv");
+    struct std_vector r = fn(playbackAsset);
+    memcpy(ret, &r, sizeof r);
+    return ret;
+#else
     static struct std_vector *(__attribute__((sysv_abi)) *fn)(struct std_vector*,void*) = NULL;
     if (!fn) fn = sym("_ZNK17storeservicescore13PlaybackAsset5sinfsEv");
     return fn(ret,playbackAsset);
+#endif
 }
 
 struct shared_ptr *_ZN18SVDecryptorFactory6createERKN11SVDecryptor15SVDecryptorTypeEPKhRKjS5_S7_RKNS0_20SVDecryptorTrackTypeERKbSC_(
     struct shared_ptr *ret, int *protType, const uint8_t *keyData, uint32_t *keyLen,
     const uint8_t *ivData, uint32_t *ivLen, int *trackType, uint8_t *b1, uint8_t *b2) {
+#if defined(__aarch64__)
+    static struct a64_ret_sp (*fn)(int*,const uint8_t*,uint32_t*,
+                                    const uint8_t*,uint32_t*,int*,uint8_t*,uint8_t*) = NULL;
+    if (!fn) fn = sym("_ZN18SVDecryptorFactory6createERKN11SVDecryptor15SVDecryptorTypeEPKhRKjS5_S7_RKNS0_20SVDecryptorTrackTypeERKbSC_");
+    struct a64_ret_sp r = fn(protType,keyData,keyLen,ivData,ivLen,trackType,b1,b2);
+    memcpy(ret, &r.value, sizeof *ret);
+    return ret;
+#else
     static struct shared_ptr *(__attribute__((sysv_abi)) *fn)(struct shared_ptr*,int*,const uint8_t*,uint32_t*,
                                     const uint8_t*,uint32_t*,int*,uint8_t*,uint8_t*) = NULL;
     if (!fn) fn = sym("_ZN18SVDecryptorFactory6createERKN11SVDecryptor15SVDecryptorTypeEPKhRKjS5_S7_RKNS0_20SVDecryptorTrackTypeERKbSC_");
     return fn(ret,protType,keyData,keyLen,ivData,ivLen,trackType,b1,b2);
+#endif
 }
 
 void _ZN17SVPastisDecryptor13decryptSampleEPKhRKjPj(

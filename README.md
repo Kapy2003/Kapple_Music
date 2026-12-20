@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/fd0ad5e3-c5da-4722-96c0-22102a8e0fd0
 
 ## Contents
 
-[Features](#features) · [Roadmap](#roadmap) · [Requirements](#requirements) · [Download & Install](#download--install) · [Opening links](#opening-links-in-kapple-music) · [Login](#login) · [Dev](#dev) · [Build](#build) · [Project structure](#project-structure) · [Changelog](#changelog) · [Community](#community) · [References](#references)
+[Features](#features) · [Roadmap](#roadmap) · [Requirements](#requirements) · [Download & Install](#download--install) · [Opening links](#opening-links-in-kapple-music) · [Login](#login) · [Dev](#dev) · [Build](#build) · [Build on arm64 (source)](#build-on-arm64-source) · [Project structure](#project-structure) · [Changelog](#changelog) · [Community](#community) · [References](#references)
 
 ## Features
 
@@ -104,11 +104,11 @@ https://github.com/user-attachments/assets/fd0ad5e3-c5da-4722-96c0-22102a8e0fd0
 
 ## Roadmap
 
-- **arm64 support** — packaging and wrapper binary for Apple Silicon / Raspberry Pi
+- **arm64 support** — source builds and `.run` installs work on arm64; prebuilt arm64 release downloads are still to come
 
 ## Requirements
 
-- Linux x86_64 with glibc ≥ 2.35 (Ubuntu 22.04+, Fedora 36+, Debian 12+, Arch), PulseAudio or PipeWire
+- Linux x86_64 or arm64 with glibc ≥ 2.35 (Ubuntu 22.04+, Fedora 36+, Debian 12+, Arch), PulseAudio or PipeWire
 - Active Apple Music subscription
 
 VLC (audio subset) and a minimal FFmpeg are bundled in every Linux package — no system VLC or FFmpeg needed.
@@ -117,7 +117,7 @@ A Wayland compositor with blur support (Hyprland, KWin) gives the best glass UI.
 
 ## Download & Install
 
-Two formats are available (both contain the same build):
+Two formats are available (both contain the same build). Published `.run` and AppImage downloads are x86_64; on arm64, [build the `.run` installer from source](#build-on-arm64-source).
 
 | | Format | Size | Best for |
 |:-:|---|--:|---|
@@ -162,9 +162,14 @@ open source. The `.run` installer fetches them at the end of the install; the ot
 - The `.run` installer downloads them at the end of a user install (~65 MB).
 - The AppImage and a `--system` install download them in the background on first launch;
   lossless switches on by itself once they are in place (at the next pause if something is playing).
-- They come from the [wrapper project](https://github.com/WorldObservationLog/wrapper), with
-  [a fork](https://github.com/Kapy2003/wrapper) as fallback, pinned to fixed commits. Every file
-  is checked against the SHA-256 list in `drm/fairplay-libs.lock`; a file that does not match is refused.
+- x86_64 uses `drm/fairplay-libs.lock` — the [wrapper project](https://github.com/WorldObservationLog/wrapper),
+  pinned to a fixed commit, with [a fork](https://github.com/Kapy2003/wrapper) as fallback. arm64 uses
+  `drm/fairplay-libs-arm64.lock` — the arm64-v8a libraries pinned to a fixed commit of
+  [SyngUp/wrapper](https://github.com/SyngUp/wrapper). Every file is checked against the SHA-256 list
+  in its lock file; a file that does not match is refused.
+- `scripts/fetch-fairplay-libs.sh` picks the lock file from the host architecture (`make fairplay`
+  leaves the choice to the script), and `electron/main.mjs` does the same when fetching for the
+  AppImage and `--system` installs.
 - They go to `~/.config/kapple-music/drm/rootfs/system/lib64`. To retry or repair, run the bundled
   script: `sh ~/.local/lib/kapple-music/resources/fetch-fairplay-libs.sh` (adjust the path for `--system`
   installs or an extracted AppImage), or in a source checkout: `sh scripts/fetch-fairplay-libs.sh`.
@@ -238,7 +243,7 @@ Under **Engine Status** in Settings, FairPlay will show **ready** (green) and Se
 
 ## Dev
 
-The bundled FFmpeg (`third_party/ffmpeg`) is stored with [Git LFS](https://git-lfs.com), so install it before cloning.
+The bundled FFmpeg prebuilts are stored with [Git LFS](https://git-lfs.com), so install it before cloning. `scripts/build-ffmpeg.sh` writes `third_party/ffmpeg` on x86_64 and `third_party/ffmpeg-arm64` on aarch64/arm64; both prebuilt directories are committed in LFS. On arm64 the prebuilt FFmpeg is already portable (built on Ubuntu 22.04, glibc 2.35), so a normal build needs no FFmpeg rebuild. To rebuild it anyway, `FFMPEG_NATIVE=1` links the host glibc (fine for a local build on a rolling distro); use an Ubuntu 22.04 arm64 container or SDK for portable output.
 
 ```bash
 git lfs install
@@ -299,20 +304,83 @@ node --test electron/test/*.test.mjs
 ### Quick build
 
 ```bash
-make build                  # Builds DRM library, Go engine, and AppImage → electron/dist/*.AppImage
-scripts/build-installer.sh  # Self-extracting .run installer → dist/kapple-music.run
+make build                  # Builds DRM library, Go engine, and AppImage → electron/dist/*.AppImage (x86_64)
+scripts/build-installer.sh  # Self-extracting .run installer → dist/kapple-music.run (x86_64 and arm64)
 ```
 
 ### Cleaning
 
 ```bash
 make clean                  # Remove compiler objects and intermediate staging files
-scripts/clean.sh --dist     # Also remove packaged output (dist/, AppImage, linux-unpacked)
+scripts/clean.sh --dist     # Also remove packaged output (dist/, AppImage, linux-unpacked, linux-arm64-unpacked)
 scripts/clean.sh --all      # Also remove built libdrm_client.so and electron/dist
 scripts/clean.sh --dry-run  # Preview files that would be removed without deleting
 ```
 
 Your Apple session credentials (`drm/files`) are never touched by clean scripts.
+
+## Build on arm64 (source)
+
+Published downloads are x86_64. On Linux arm64 (aarch64) with glibc ≥ 2.35, build the `.run` installer from source:
+
+**Prerequisites:**
+
+```bash
+sudo apt install build-essential clang git-lfs zstd patchelf \
+  libcurl4-openssl-dev libssl-dev vlc libvlc-dev
+```
+
+- Go 1.26+ matching `engine/go.mod` — Ubuntu 22.04/24.04 apt Go may be older, so install from [go.dev](https://go.dev/dl/).
+- Node.js 22+ with npm (Node 22 LTS matches CI).
+- `dpkg-dev` and `zlib1g-dev` only if you need to build FFmpeg matching your system VLC's plugins (below).
+
+On Debian/Ubuntu arm64, multiarch VLC paths live under `/usr/lib/aarch64-linux-gnu`; `scripts/bundle-vlc.sh` and
+`scripts/build-vlc-ffmpeg.sh` auto-detect the multiarch directory. `KAPPLE_VLC_LIBDIR`, `KAPPLE_VLC_PLUGINS` and
+`KAPPLE_VLC_FFMPEG_LIBDIR` override them.
+
+**Clone and fetch LFS:**
+
+```bash
+git lfs install
+git clone https://github.com/Kapy2003/Kapple_Music
+cd Kapple_Music
+git lfs pull
+```
+
+The committed arm64 prebuilt is `third_party/ffmpeg-arm64` (FFmpeg 9.0.2, Ubuntu 22.04, glibc 2.35); no FFmpeg rebuild is needed for a normal source build.
+
+**Matching VLC FFmpeg (only if `bundle-vlc.sh` reports a mismatch):**
+
+The packaged FFmpeg is FFmpeg 9 (`libavcodec.so.63`). System VLC plugins on Ubuntu/Debian may link a different
+FFmpeg soname (for example `.so.58` or `.so.62`). If `scripts/bundle-vlc.sh` reports a mismatch, enable `deb-src`,
+then build libraries matching your VLC and point the bundler at them:
+
+```bash
+sudo apt update && sudo apt install dpkg-dev zlib1g-dev
+KAPPLE_VLC_PLUGINS=/usr/lib/aarch64-linux-gnu/vlc/plugins \
+  scripts/build-vlc-ffmpeg.sh "$PWD/.vlc-ffmpeg"
+export KAPPLE_VLC_FFMPEG_LIBDIR="$PWD/.vlc-ffmpeg"
+```
+
+`scripts/bundle-vlc.sh` defaults to a glibc 2.38 ceiling (`KAPPLE_MAX_GLIBC`). For a local-only build on a newer distro
+(for example Ubuntu 26.04), lift it with:
+
+```bash
+export KAPPLE_MAX_GLIBC=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
+```
+
+Keep the default for portable releases. After changing the FFmpeg libraries, regenerate a cached VLC bundle with
+`scripts/bundle-vlc.sh --force` (or remove `electron/dist/resources/vlc`).
+
+**Build and install:**
+
+```bash
+cd electron && npm ci && cd ..
+CXX=clang++ scripts/build-installer.sh
+./dist/kapple-music.run          # add --force to overwrite an existing install
+```
+
+arm64 builds produce the `.run` installer; AppImage repacking remains x86_64.
 
 ## Project structure
 
@@ -362,11 +430,14 @@ Kapple_Music/
 │   ├── embedded_loader.c      In-memory ELF / SO loader for Android stubs
 │   ├── native/                Vendored wrapper: FairPlay login, lease, key contexts, decrypt
 │   ├── stubs/                 Stand-ins for Android libraries Apple's code links but never calls
-│   ├── fairplay-libs.lock     Pinned sources + SHA-256 of Apple's libraries (fetched, never shipped)
+│   ├── fairplay-libs.lock     Pinned sources + SHA-256 of Apple's x86_64 libraries (fetched, never shipped)
+│   ├── fairplay-libs-arm64.lock  Pinned sources + SHA-256 of Apple's arm64-v8a libraries (fetched, never shipped)
+│   ├── hybris-linker/         x86_64 loader libraries (libhybris-core.so, q.so)
+│   ├── arm64/                 aarch64 loader libraries (libhybris-core.so, hybris-linker/q.so)
 │   └── files/                 Your Apple session (never packaged or committed)
-├── third_party/               Prebuilt minimal FFmpeg (LGPL, Git LFS): ffmpeg/ for Linux
+├── third_party/               Prebuilt minimal FFmpeg (LGPL, Git LFS): ffmpeg/ (x86_64), ffmpeg-arm64/ (arm64)
 ├── scripts/                   build-installer.sh, build-engine.sh, build-renderer.sh,
-│                              bundle-vlc.sh, build-ffmpeg.sh, build-vlc-ffmpeg.sh, clean.sh,
+│                              bundle-vlc.sh, build-ffmpeg.sh (writes ffmpeg/ or ffmpeg-arm64/ by host arch), build-vlc-ffmpeg.sh, clean.sh,
 │                              check-glibc.sh, repack-appimage.sh, fetch-fairplay-libs.sh, lint.sh
 ├── verification/              API schema, QA console, benchmark and test harnesses
 ├── assets/                    Screenshots and tray icon

@@ -5,6 +5,9 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Added
+- **arm64 (aarch64) Support**: source builds and `.run` installs on Linux arm64 (glibc ≥ 2.35), with aarch64 FairPlay loader binaries (`drm/arm64/`), an arm64 FairPlay lockfile (`drm/fairplay-libs-arm64.lock`) for the pinned SyngUp/wrapper arm64-v8a libraries, and an arm64 prebuilt FFmpeg (`third_party/ffmpeg-arm64`).
+
 ### Changed
 - **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.
 - **Dependencies**: updated Go modules (`mp4ff`, `m3u8`, `etree`, `resty`, `sqlite`, `golang.org/x/sys`) and npm packages (`electron` to `43.8.13` plus transitive lockfile updates).
@@ -14,6 +17,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 - **HLS Master Playlists**: preserved standalone `#EXT-X-MEDIA` renditions not explicitly bound to an `#EXT-X-STREAM-INF` variant under `m3u8` `v0.12.1`.
 - **Background Updater & UI**: check updates once on launch and present a minimalist `Update` / `Not now` prompt instead of silently auto-downloading without consent, deduplicated concurrent update checks, emitted `updater:status` errors on failure, verified update artifact presence and used graceful `app.quit()` cleanup before relaunching, passed installed-mode updater paths via positional shell args, added `onUpdateStatus` unsubscribe cleanup in Settings, fixed the `'Hi-Res Lossless'` quality popup label, and encoded `#` and `?` in `offline.html` file URLs.
 - **Lossless DRM State Across Updates**: protected `drm/rootfs` (FairPlay libraries) in `config-cleanup.mjs` so startup/24h cleanup no longer deletes lossless libraries, refreshed FairPlay stubs/checksums during `.run` upgrades, unified dev/packaged `drmFilesDirPath()`, and retried auto-authentication if FairPlay libraries finish installing asynchronously after engine start.
+- **Lossless on arm64**: fixed the aarch64 indirect-return ABI in the FairPlay stubs (`drm/native/hybris_stubs.c`) so lossless playback works on arm64.
 
 ## [1.1.9] - 2026-11-21
 

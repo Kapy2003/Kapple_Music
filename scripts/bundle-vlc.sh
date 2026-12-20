@@ -136,9 +136,9 @@ for plug in "$P/codec/libavcodec_plugin.so" "$P/demux/libavformat_plugin.so" "$P
 done
 [ "$bad" = 0 ] || exit 1
 
-# Nothing bundled may need a newer glibc than the other packaged binaries (2.38 by default; release builds
-# on Ubuntu 22.04 set KAPPLE_MAX_GLIBC=2.35): a library copied from a rolling distro can require symbols that
-# older systems and the Flatpak runtime lack.
+# Nothing bundled may need a newer glibc than the other packaged binaries (2.38 by default; a glibc 2.35
+# release target needs KAPPLE_MAX_GLIBC=2.35, which Ubuntu 22.04 builds satisfy automatically): a library
+# copied from a rolling distro can require symbols that older systems and the Flatpak runtime lack.
 MAX_GLIBC="${KAPPLE_MAX_GLIBC:-2.38}"
 over=0
 while IFS= read -r f; do

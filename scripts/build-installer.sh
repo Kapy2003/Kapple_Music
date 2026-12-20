@@ -132,6 +132,9 @@ else
     rm -rf "$R/vlc" && cp -r "$RES_SRC/vlc" "$R/vlc"
     rm -rf "$R/ffmpeg" && cp -a "$FFMPEG_DIR" "$R/ffmpeg"
     rm -rf "$R/hybris-linker" && cp -r "$HYBRIS_DIR/hybris-linker" "$R/hybris-linker"
+    cp -p "$REPO/scripts/fetch-fairplay-libs.sh" "$R/fetch-fairplay-libs.sh"
+    cp "$DRM/fairplay-libs.lock" "$DRM/fairplay-libs-arm64.lock" "$R/"
+    rm -rf "$R/android-stubs" && cp -r "$DRM/stubs/out" "$R/android-stubs"
     # the renderer bundles were refreshed in step 3 (build-renderer.sh updates this directory)
 fi
 # electron-builder recreates the unpacked directory after build-renderer.sh refreshed it. Always ship fresh

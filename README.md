@@ -108,7 +108,7 @@ https://github.com/user-attachments/assets/fd0ad5e3-c5da-4722-96c0-22102a8e0fd0
 
 ## Requirements
 
-- Linux x86_64 or arm64 with glibc ≥ 2.35 (Ubuntu 22.04+, Fedora 36+, Debian 12+, Arch), PulseAudio or PipeWire
+- Linux x86_64 or arm64 with glibc ≥ 2.38 (Ubuntu 24.04+, Fedora 39+, Debian 13+, Arch), PulseAudio or PipeWire
 - Active Apple Music subscription
 
 VLC (audio subset) and a minimal FFmpeg are bundled in every Linux package — no system VLC or FFmpeg needed.
@@ -187,7 +187,7 @@ chmod +x Kapple-Music-*-x86_64.AppImage
 
 [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) can integrate it into your app menu automatically on first run.
 
-Release builds are made on Ubuntu 22.04 (glibc 2.35, checked in CI by `scripts/check-glibc.sh`) and packed with the static AppImage runtime, so they start on 22.04 and newer without `libfuse2`. If your system still has trouble mounting AppImages, run it without FUSE: `./Kapple-Music-*-x86_64.AppImage --appimage-extract-and-run`.
+Release builds are made on Ubuntu 22.04 (glibc 2.35, checked in CI by `scripts/check-glibc.sh`) and packed with the static AppImage runtime, so the app starts on 22.04 and newer without `libfuse2`, but lossless FairPlay needs glibc 2.38 for the bundled libhybris loader binaries. If your system still has trouble mounting AppImages, run it without FUSE: `./Kapple-Music-*-x86_64.AppImage --appimage-extract-and-run`.
 
 ### GNOME
 
@@ -243,7 +243,7 @@ Under **Engine Status** in Settings, FairPlay will show **ready** (green) and Se
 
 ## Dev
 
-The bundled FFmpeg prebuilts are stored with [Git LFS](https://git-lfs.com), so install it before cloning. `scripts/build-ffmpeg.sh` writes `third_party/ffmpeg` on x86_64 and `third_party/ffmpeg-arm64` on aarch64/arm64; both prebuilt directories are committed in LFS. On arm64 the prebuilt FFmpeg is already portable (built on Ubuntu 22.04, glibc 2.35), so a normal build needs no FFmpeg rebuild. To rebuild it anyway, `FFMPEG_NATIVE=1` links the host glibc (fine for a local build on a rolling distro); use an Ubuntu 22.04 arm64 container or SDK for portable output.
+The bundled FFmpeg prebuilts are stored with [Git LFS](https://git-lfs.com), so install it before cloning. `scripts/build-ffmpeg.sh` writes `third_party/ffmpeg` on x86_64 and `third_party/ffmpeg-arm64` on aarch64/arm64; both prebuilt directories are committed in LFS. The arm64 FFmpeg prebuilt is portable (built on Ubuntu 22.04, glibc 2.35), but stock Debian/Ubuntu VLC plugins link an older FFmpeg soname, so `scripts/bundle-vlc.sh` may still require the matching VLC FFmpeg build described under [Build on arm64 (source)](#build-on-arm64-source). To rebuild the prebuilt anyway, `FFMPEG_NATIVE=1` links the host glibc (fine for a local build on a rolling distro); for glibc 2.35-compatible output run `FFMPEG_NATIVE=1 scripts/build-ffmpeg.sh` inside an Ubuntu 22.04 arm64 container. Without `FFMPEG_NATIVE=1`, the script requires Flatpak `org.freedesktop.Sdk//25.08` (glibc 2.42) and is not portable to 22.04.
 
 ```bash
 git lfs install
@@ -321,18 +321,19 @@ Your Apple session credentials (`drm/files`) are never touched by clean scripts.
 
 ## Build on arm64 (source)
 
-Published downloads are x86_64. On Linux arm64 (aarch64) with glibc ≥ 2.35, build the `.run` installer from source:
+Published downloads are x86_64. On Linux arm64 (aarch64) with glibc ≥ 2.38, build the `.run` installer from source (the committed arm64 libhybris/q loader binaries require glibc 2.38):
 
 **Prerequisites:**
 
 ```bash
-sudo apt install build-essential clang git-lfs zstd patchelf \
-  libcurl4-openssl-dev libssl-dev vlc libvlc-dev
+sudo apt install build-essential clang git-lfs zstd patchelf xxd curl \
+  libcurl4-openssl-dev libssl-dev vlc libvlc-dev dpkg-dev zlib1g-dev
 ```
 
-- Go 1.26+ matching `engine/go.mod` — Ubuntu 22.04/24.04 apt Go may be older, so install from [go.dev](https://go.dev/dl/).
+- Go 1.26+ matching `engine/go.mod` — Debian/Ubuntu apt Go may be older, so install from [go.dev](https://go.dev/dl/).
 - Node.js 22+ with npm (Node 22 LTS matches CI).
-- `dpkg-dev` and `zlib1g-dev` only if you need to build FFmpeg matching your system VLC's plugins (below).
+- `dpkg-dev` and `zlib1g-dev` build FFmpeg matching your system VLC's plugins (needed on stock Debian/Ubuntu; skip on rolling distros whose VLC already uses FFmpeg 9).
+- `xxd` (from `vim-common` on older releases) and `curl` (or `wget`) are required by the DRM build and the FairPlay installer script.
 
 On Debian/Ubuntu arm64, multiarch VLC paths live under `/usr/lib/aarch64-linux-gnu`; `scripts/bundle-vlc.sh` and
 `scripts/build-vlc-ffmpeg.sh` auto-detect the multiarch directory. `KAPPLE_VLC_LIBDIR`, `KAPPLE_VLC_PLUGINS` and
@@ -347,13 +348,13 @@ cd Kapple_Music
 git lfs pull
 ```
 
-The committed arm64 prebuilt is `third_party/ffmpeg-arm64` (FFmpeg 9.0.2, Ubuntu 22.04, glibc 2.35); no FFmpeg rebuild is needed for a normal source build.
+The committed arm64 prebuilt is `third_party/ffmpeg-arm64` (FFmpeg 9.0.2, Ubuntu 22.04, glibc 2.35). It is portable, but stock Debian/Ubuntu VLC plugins link an older FFmpeg soname, so a normal source build still needs matching VLC FFmpeg unless `bundle-vlc.sh` accepts the bundled `.so.63`.
 
-**Matching VLC FFmpeg (only if `bundle-vlc.sh` reports a mismatch):**
+**Matching VLC FFmpeg (required on stock Debian/Ubuntu; skip only if `bundle-vlc.sh` accepts the bundled `.so.63`):**
 
-The packaged FFmpeg is FFmpeg 9 (`libavcodec.so.63`). System VLC plugins on Ubuntu/Debian may link a different
-FFmpeg soname (for example `.so.58` or `.so.62`). If `scripts/bundle-vlc.sh` reports a mismatch, enable `deb-src`,
-then build libraries matching your VLC and point the bundler at them:
+The packaged FFmpeg is FFmpeg 9 (`libavcodec.so.63`). Stock Ubuntu/Debian VLC plugins link a different FFmpeg soname
+(for example `.so.58` on 22.04, `.so.60` on 24.04, `.so.62` on 26.04), so `scripts/bundle-vlc.sh` rejects normal source
+builds until matching libraries are built. Enable `deb-src`, then build libraries matching your VLC and point the bundler at them:
 
 ```bash
 sudo apt update && sudo apt install dpkg-dev zlib1g-dev
@@ -362,15 +363,15 @@ KAPPLE_VLC_PLUGINS=/usr/lib/aarch64-linux-gnu/vlc/plugins \
 export KAPPLE_VLC_FFMPEG_LIBDIR="$PWD/.vlc-ffmpeg"
 ```
 
-`scripts/bundle-vlc.sh` defaults to a glibc 2.38 ceiling (`KAPPLE_MAX_GLIBC`). For a local-only build on a newer distro
-(for example Ubuntu 26.04), lift it with:
+`scripts/bundle-vlc.sh` rejects bundled libraries needing more than glibc 2.38 by default (`KAPPLE_MAX_GLIBC`). This is a
+rejection ceiling, not a portability guarantee: for a glibc 2.35 release target build on Ubuntu 22.04 (as the release
+workflow does) or set `KAPPLE_MAX_GLIBC=2.35`. For a local-only build on a newer distro (for example Ubuntu 26.04), lift it with:
 
 ```bash
 export KAPPLE_MAX_GLIBC=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
 ```
 
-Keep the default for portable releases. After changing the FFmpeg libraries, regenerate a cached VLC bundle with
-`scripts/bundle-vlc.sh --force` (or remove `electron/dist/resources/vlc`).
+After changing the FFmpeg libraries, regenerate a cached VLC bundle with `scripts/bundle-vlc.sh --force` (or remove `electron/dist/resources/vlc`).
 
 **Build and install:**
 

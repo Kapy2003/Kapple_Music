@@ -25,7 +25,7 @@ else
     if [ -n "$m" ] && [ -d "/usr/lib/$m/vlc/plugins" ]; then
         PLUGINS="/usr/lib/$m/vlc/plugins"
     else
-        PLUGINS="/usr/lib/x86_64-linux-gnu/vlc/plugins"
+        PLUGINS="/usr/lib/vlc/plugins"
     fi
 fi
 JOBS="$(nproc 2>/dev/null || echo 4)"

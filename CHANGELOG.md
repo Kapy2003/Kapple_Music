@@ -6,7 +6,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ## [Unreleased]
 
 ### Added
-- **arm64 (aarch64) Support**: source builds and `.run` installs on Linux arm64 (glibc ≥ 2.35), with aarch64 FairPlay loader binaries (`drm/arm64/`), an arm64 FairPlay lockfile (`drm/fairplay-libs-arm64.lock`) for the pinned SyngUp/wrapper arm64-v8a libraries, and an arm64 prebuilt FFmpeg (`third_party/ffmpeg-arm64`).
+- **arm64 (aarch64) Support**: source builds and locally built `.run` installers on Linux arm64 (glibc ≥ 2.38), with aarch64 libhybris loader binaries (`drm/arm64/`), an arm64 FairPlay lockfile (`drm/fairplay-libs-arm64.lock`) for the pinned SyngUp/wrapper arm64-v8a libraries, and an arm64 prebuilt FFmpeg (`third_party/ffmpeg-arm64`). Prebuilt arm64 downloads and AppImage are not yet published.
 
 ### Changed
 - **License & Attribution**: preserved `Copyright (c) 2026 SilentOne` alongside `Copyright (c) 2026 Kapy2003` in `LICENSE`, and credited [Adam-desktop](https://github.com/silentone12725/Adam-desktop) (MIT License) for inspiration and shared MIT components in `README.md`, `CHANGELOG.md`, and `electron/package.json`.

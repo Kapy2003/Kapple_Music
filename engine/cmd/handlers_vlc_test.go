@@ -180,6 +180,18 @@ func TestPrecacheDownloadIsReadableByVLC(t *testing.T) {
 	}
 }
 
+func TestOpenVLCSourceWithoutCacheFails(t *testing.T) {
+	s := &APIServer{}
+	src, err := s.openVLCSource("session", "asset", "alac")
+	if err == nil {
+		t.Fatal("openVLCSource without a disk cache returned no error")
+	}
+	if src != nil {
+		src.Close()
+		t.Fatal("openVLCSource without a disk cache returned a source")
+	}
+}
+
 func TestHandshakeNoiseFilterDropsOnlyEOFHandshakes(t *testing.T) {
 	var buf strings.Builder
 	prev := log.Writer()

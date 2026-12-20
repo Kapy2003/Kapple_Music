@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -85,16 +85,12 @@ func (s *APIServer) handleVLCLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src == nil {
-		s.alac.done(req.SessionID) // served over HTTP (no cache); nothing of ours to wait for
+		s.alac.done(req.SessionID)
+		http.Error(w, "audio cache unavailable", http.StatusInternalServerError)
+		return
 	}
-	if src != nil {
-		vlog.Printf("[vlc] load in-process session=%s startMs=%d", req.SessionID, req.StartMs)
-		err = s.vlcPlayer.LoadSource(src)
-	} else {
-		url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/playback/%s/audio", s.port, req.SessionID)
-		log.Printf("[vlc] load url=%s startMs=%d (no disk cache)", url, req.StartMs)
-		err = s.vlcPlayer.Load(url)
-	}
+	vlog.Printf("[vlc] load in-process session=%s startMs=%d", req.SessionID, req.StartMs)
+	err = s.vlcPlayer.LoadSource(src)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -203,11 +199,11 @@ func (s *APIServer) handleVLCVolume(w http.ResponseWriter, r *http.Request) {
 
 // openVLCSource returns a libvlc callback source for the session's audio:
 // the committed cache file, a reader on the in-progress download, or a
-// freshly started download. Returns (nil, nil) when no cache reader can be
-// had, in which case the caller falls back to the loopback HTTP endpoint.
+// freshly started download. It fails when the disk cache is unavailable;
+// every production writer is streaming and visible to GetStreaming.
 func (s *APIServer) openVLCSource(id, assetID, codec string) (vlc.Source, error) {
 	if s.diskCache == nil {
-		return nil, nil
+		return nil, errors.New("audio cache unavailable")
 	}
 	// A download can commit between the checks below; retry once to pick up
 	// the committed file.
@@ -236,8 +232,7 @@ func (s *APIServer) openVLCSource(id, assetID, codec string) (vlc.Source, error)
 			return r, nil
 		}
 	}
-	// A non-streaming precache holds the key; the HTTP endpoint streams uncached.
-	return nil, nil
+	return nil, errors.New("audio source unavailable")
 }
 
 // fileSource adapts a committed cache file to vlc.Source. Reads never block,

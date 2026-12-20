@@ -11,7 +11,7 @@ help:
 
 fairplay:
 	$(MAKE) -C drm android-stubs
-	bash scripts/fetch-fairplay-libs.sh --dest drm/rootfs/system/lib64 --lock drm/fairplay-libs.lock --stubs drm/stubs/out
+	bash scripts/fetch-fairplay-libs.sh --dest drm/rootfs/system/lib64 --stubs drm/stubs/out
 
 build: fairplay
 	cd electron && npm install && npm run dist

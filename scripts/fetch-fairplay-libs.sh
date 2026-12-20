@@ -1,13 +1,15 @@
 #!/bin/sh
 # Download Apple's Android FairPlay libraries that Kapple Music needs for lossless (ALAC)
 # playback. They cannot ship with Kapple Music, so they are fetched from the sources pinned
-# in fairplay-libs.lock and each file is checked against its SHA-256 before use.
+# in fairplay-libs.lock (fairplay-libs-arm64.lock on arm64) and each file is checked against
+# its SHA-256 before use.
 #
 # Usage: fetch-fairplay-libs.sh [--dest DIR] [--lock FILE] [--stubs DIR] [--quiet]
 #
 #   --dest   where the libraries go (default: Kapple Music's config dir,
 #            ${XDG_CONFIG_HOME:-~/.config}/kapple-music/drm/rootfs/system/lib64)
-#   --lock   the pinned source/checksum list (default: next to this script)
+#   --lock   the pinned source/checksum list (default: fairplay-libs-arm64.lock
+#            on aarch64/arm64, else fairplay-libs.lock; from ../drm or else here)
 #   --stubs  directory holding our libandroid/libOpenSLES/libdl stubs
 #            (default: android-stubs next to this script)
 #
@@ -17,8 +19,12 @@ set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 DEST="${XDG_CONFIG_HOME:-$HOME/.config}/kapple-music/drm/rootfs/system/lib64"
-LOCK="$here/../drm/fairplay-libs.lock"
-[ -f "$LOCK" ] || LOCK="$here/fairplay-libs.lock"
+case "$(uname -m)" in
+    aarch64|arm64) LOCK_NAME=fairplay-libs-arm64.lock ;;
+    *)             LOCK_NAME=fairplay-libs.lock ;;
+esac
+LOCK="$here/../drm/$LOCK_NAME"
+[ -f "$LOCK" ] || LOCK="$here/$LOCK_NAME"
 STUBS="$here/../drm/stubs/out"
 [ -d "$STUBS" ] || STUBS="$here/android-stubs"
 QUIET=0
@@ -30,7 +36,7 @@ while [ $# -gt 0 ]; do
         --lock)  LOCK="$2"; shift 2 ;;
         --stubs) STUBS="$2"; shift 2 ;;
         --quiet) QUIET=1; shift ;;
-        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "fetch-fairplay-libs: unknown option $1" >&2; exit 2 ;;
     esac
 done

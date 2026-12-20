@@ -255,11 +255,12 @@ const _vlcPkgDir = path.join(process.resourcesPath, 'vlc');
 const _vlcDevDir = path.join(__dirname, 'dist', 'resources', 'vlc');
 const _vlcDir = app.isPackaged ? _vlcPkgDir : (existsSync(_vlcDevDir) ? _vlcDevDir : _vlcPkgDir);
 
-// Prebuilt minimal FFmpeg (third_party/ffmpeg on Linux, third_party/ffmpeg-win on Windows): its binary does
-// the engine's music-video remux and export work (the engine finds "ffmpeg" on PATH), and on Linux its
-// libraries are the ones VLC's libavcodec plugin loads. Bundled so no package depends on the host's FFmpeg.
+// Prebuilt minimal FFmpeg (third_party/ffmpeg on Linux, third_party/ffmpeg-arm64 on arm64 Linux,
+// third_party/ffmpeg-win on Windows): its binary does the engine's music-video remux and export work
+// (the engine finds "ffmpeg" on PATH), and on Linux its libraries are the ones VLC's libavcodec plugin
+// loads. Bundled so no package depends on the host's FFmpeg.
 const _ffDir = app.isPackaged ? path.join(process.resourcesPath, 'ffmpeg')
-    : path.join(__dirname, '..', 'third_party', 'ffmpeg');
+    : path.join(__dirname, '..', 'third_party', process.arch === 'arm64' ? 'ffmpeg-arm64' : 'ffmpeg');
 
 const ENGINE_DATA_DIR = path.join(CONFIG_DIR, 'engine-data');
 const EXPORT_PICKED_FILE = path.join(CONFIG_DIR, 'export-folders.txt');
@@ -412,7 +413,8 @@ function startEngine() { return engineLifecycle.start(); }
 function stopEngine() { return engineLifecycle.stop(); }
 
 // Apple's FairPlay libraries cannot ship with Kapple Music. The .run installer fetches them; this
-// covers the AppImage and system-wide installs (pinned + checksummed, fairplay-libs.lock).
+// covers the AppImage and system-wide installs (pinned + checksummed in fairplay-libs.lock,
+// or fairplay-libs-arm64.lock on arm64).
 // The engine only loads them at startup, so it is reloaded once they arrive — right away
 // when nothing is playing, otherwise at the next pause so playback is never cut.
 const FAIRPLAY_LIB64 = path.join(CONFIG_DIR, 'drm', 'rootfs', 'system', 'lib64');
@@ -431,9 +433,10 @@ function ensureFairPlayLibs() {
         ? path.join(process.resourcesPath, 'fetch-fairplay-libs.sh')
         : path.join(__dirname, '..', 'scripts', 'fetch-fairplay-libs.sh');
     if (!existsSync(script)) return;
+    const lockName = process.arch === 'arm64' ? 'fairplay-libs-arm64.lock' : 'fairplay-libs.lock';
     const lockFile = app.isPackaged
-        ? path.join(process.resourcesPath, 'fairplay-libs.lock')
-        : path.join(__dirname, '..', 'drm', 'fairplay-libs.lock');
+        ? path.join(process.resourcesPath, lockName)
+        : path.join(__dirname, '..', 'drm', lockName);
     const stubsDir = app.isPackaged
         ? path.join(process.resourcesPath, 'android-stubs')
         : (existsSync(path.join(__dirname, '..', 'drm', 'stubs', 'out'))

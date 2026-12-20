@@ -1,24 +1,38 @@
-// The packages bundle a prebuilt minimal FFmpeg (third_party/ffmpeg). Its binary does the engine's
-// music-video and export work; its libraries are the ones VLC's libavcodec plugin loads. Neither may
-// depend on the host's FFmpeg, whose version differs between distros.
+// The packages bundle a prebuilt minimal FFmpeg (third_party/ffmpeg, or third_party/ffmpeg-arm64 on
+// arm64). Its binary does the engine's music-video and export work; its libraries are the ones VLC's
+// libavcodec plugin loads. Neither may depend on the host's FFmpeg, whose version differs between
+// distros.
 //
 //   node --test electron/test/ffmpeg-bundle.test.mjs
 import { test } from 'node:test';
 import { engineLibEnv } from '../platform.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, openSync, readSync, closeSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const ELECTRON = path.join(dir, '..');
-const FF = path.join(ELECTRON, '..', 'third_party', 'ffmpeg');
+const FF_DIR = process.arch === 'arm64' ? 'ffmpeg-arm64' : 'ffmpeg';
+const FF = path.resolve(ELECTRON, '..', 'third_party', FF_DIR);
 const MAIN = readFileSync(path.join(ELECTRON, 'main.mjs'), 'utf8');
 // CI checks out without Git LFS, so the binaries are ~130-byte pointer files there; the tests that
 // run or inspect them only make sense on a real checkout.
 const isReal = (f) => existsSync(f) && !readFileSync(f, { encoding: 'latin1', flag: 'r' }).slice(0, 40).startsWith('version https://git-lfs');
-const REAL = process.platform === 'linux' && isReal(path.join(FF, 'bin', 'ffmpeg')); // the prebuilt binaries are Linux ELF
+// The ELF e_machine (little-endian at offset 18) must match this host, so a checkout of the other
+// architecture's prebuilt skips the execution tests instead of failing with Exec format error.
+const ELF_MACHINE = { x64: 62, arm64: 183 }[process.arch];
+const elfMachine = (f) => {
+    const fd = openSync(f, 'r');
+    try {
+        const b = Buffer.alloc(20);
+        if (readSync(fd, b, 0, 20, 0) < 20) return null;
+        return b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46 ? b[18] | (b[19] << 8) : null;
+    } finally { closeSync(fd); }
+};
+const REAL = process.platform === 'linux' && isReal(path.join(FF, 'bin', 'ffmpeg'))
+    && elfMachine(path.join(FF, 'bin', 'ffmpeg')) === ELF_MACHINE; // the prebuilt binary must be a Linux ELF for this arch
 const PKG = JSON.parse(readFileSync(path.join(ELECTRON, 'package.json'), 'utf8'));
 
 test('the engine is started with the bundled ffmpeg first on PATH and its libraries visible to VLC', () => {
@@ -28,8 +42,8 @@ test('the engine is started with the bundled ffmpeg first on PATH and its librar
     assert.match(MAIN, /\.\.\.libEnv/, 'main.mjs must pass the library environment to the engine');
 });
 
-test('electron-builder ships third_party/ffmpeg as resources/ffmpeg', () => {
-    const r = [...(PKG.build.extraResources || []), ...(PKG.build.linux?.extraResources || [])].find((e) => e.from === '../third_party/ffmpeg');
+test('electron-builder ships dist/resources/ffmpeg as resources/ffmpeg', () => {
+    const r = [...(PKG.build.extraResources || []), ...(PKG.build.linux?.extraResources || [])].find((e) => e.from === 'dist/resources/ffmpeg');
     assert.ok(r, 'extraResources entry missing');
     assert.equal(r.to, 'ffmpeg');
 });
@@ -46,7 +60,8 @@ test('the bundled ffmpeg runs from its own libraries with an empty environment',
     const ldd = execFileSync('ldd', [path.join(FF, 'bin', 'ffmpeg')], { env: {}, encoding: 'utf8' });
     for (const lib of ['libavcodec', 'libavformat', 'libavutil']) {
         const line = ldd.split('\n').find((l) => l.includes(lib + '.so'));
-        assert.ok(line && line.includes(path.join('third_party', 'ffmpeg')), `${lib} must resolve inside third_party/ffmpeg: ${line}`);
+        const inside = line && (line.includes(FF) || line.includes(path.join('third_party', FF_DIR)));
+        assert.ok(inside, `${lib} must resolve inside third_party/${FF_DIR}: ${line}`);
     }
 });
 

@@ -4,7 +4,7 @@
 #   scripts/clean.sh             intermediates: compiler objects, the generated embedded-blob
 #                                sources (~400 MB), probe/test binaries, installer staging,
 #                                stray engine binaries
-#   scripts/clean.sh --dist      also packaged output: dist/, AppImage, electron/dist/linux-unpacked
+#   scripts/clean.sh --dist      also packaged output: dist/, AppImage, electron/dist/linux-unpacked and linux-arm64-unpacked
 #   scripts/clean.sh --all       also the built library (drm/libdrm_client.so) and electron/dist,
 #                                including electron/dist/resources — the engine `npx electron .`
 #                                runs; rebuild with `npm run build:go` and `make -C drm`
@@ -35,7 +35,7 @@ while IFS= read -r -d '' f; do targets+=("${f#"$REPO"/}"); done < <(
         -not -path '*/embedded_blobs/*' -print0)
 
 if [ "$DIST" = 1 ]; then
-    targets+=(dist electron/dist/linux-unpacked)
+    targets+=(dist electron/dist/linux-unpacked electron/dist/linux-arm64-unpacked)
     for f in "$REPO"/electron/dist/*.AppImage "$REPO"/electron/dist/builder-*.y*ml; do
         [ -e "$f" ] && targets+=("${f#"$REPO"/}")
     done

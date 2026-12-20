@@ -18,9 +18,28 @@ shift
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
+case "$(uname -m)" in
+    aarch64|arm64)
+        HYBRIS_DIR="$REPO/drm/arm64"
+        FFMPEG_DIR="$REPO/third_party/ffmpeg-arm64"
+        ;;
+    *)
+        HYBRIS_DIR="$REPO/drm"
+        FFMPEG_DIR="$REPO/third_party/ffmpeg"
+        ;;
+esac
+
 # Check for required DRM library
 if [ ! -f "$REPO/drm/libdrm_client.so" ]; then
     echo "error: drm/libdrm_client.so not found — build the DRM client first" >&2
+    exit 1
+fi
+if [ ! -f "$HYBRIS_DIR/hybris-linker/q.so" ]; then
+    echo "error: $HYBRIS_DIR/hybris-linker/q.so not found — build the DRM client first" >&2
+    exit 1
+fi
+if [ ! -f "$FFMPEG_DIR/bin/ffmpeg" ]; then
+    echo "error: $FFMPEG_DIR/bin/ffmpeg not found — fetch the FFmpeg prebuilt first (git lfs pull)" >&2
     exit 1
 fi
 
@@ -34,8 +53,9 @@ cd "$REPO/engine"
 CGO_ENABLED=1 CGO_LDFLAGS="-L$LINKDIR -Wl,-rpath,\$ORIGIN" \
     go build -tags kappleplay_backend "$@" -o "$OUT/engine" ./cmd
 cp "$REPO/drm/libdrm_client.so" "$OUT/"
-if [ -d "$REPO/drm/hybris-linker" ]; then
-    cp -r "$REPO/drm/hybris-linker" "$OUT/"
-fi
+rm -rf "$OUT/hybris-linker"
+cp -r "$HYBRIS_DIR/hybris-linker" "$OUT/"
+rm -rf "$OUT/ffmpeg"
+cp -a "$FFMPEG_DIR" "$OUT/ffmpeg"
 
 echo "engine + DRM libs → $OUT"

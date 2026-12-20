@@ -14,9 +14,9 @@ CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -fPIC -O2 -g -fno-stack-protec
 HYBRIS_CFLAGS = $(CFLAGS) -Wno-pedantic
 LDFLAGS_LIB = -shared -lpthread -lcrypto -lssl -ldl -lm -lstdc++ -Wl,--no-as-needed -lcurl -Wl,--as-needed -Wl,-z,relro,-z,now
 
-# libhybris-core.so (Git LFS) lives beside the sources; override on the command line to
-# build against another copy.
-HYBRIS_CORE ?= libhybris-core.so
+# libhybris-core.so (Git LFS) lives beside the sources; on aarch64/arm64 hosts the default
+# is arm64/libhybris-core.so instead. Override on the command line to build against another copy.
+HYBRIS_CORE ?= $(if $(filter aarch64 arm64,$(shell uname -m)),arm64/libhybris-core.so,libhybris-core.so)
 
 # Android library directory (loaded from disk at runtime)
 LIB64 = rootfs/system/lib64
@@ -47,8 +47,13 @@ ICU_LIBS = $(LIB64)/libicudata_sv_apple.so \
            $(LIB64)/libicuuc_sv_apple.so \
            $(LIB64)/libicui18n_sv_apple.so
 
-# Embedded blob output directory
-BLOBS_DIR = embedded_blobs
+# Embedded blob output directory. The embedded libhybris-core.so depends on the host
+# architecture (x86_64 vs arm64), so each host arch gets its own directory and switching
+# hosts cannot reuse the wrong blob.
+BLOB_ARCH := $(if $(filter aarch64 arm64,$(shell uname -m)),arm64,x86_64)
+BLOBS_ROOT = embedded_blobs
+BLOBS_DIR = $(BLOBS_ROOT)/$(BLOB_ARCH)
+BLOB_STAMP = $(BLOBS_DIR)/.blobs_built
 
 # libhybris-core.so is embedded and loaded from a memfd (see embedded_loader.c)
 EMBED_BLOB_OBJS = $(BLOBS_DIR)/libhybris-core.so.o
@@ -117,9 +122,9 @@ build-icu: $(ICU_LIBS)
 $(BLOBS_DIR):
 	mkdir -p $(BLOBS_DIR)
 
-# Generate the libhybris-core.so blob and assemble it. The sentinel file tracks whether it is
-# up to date vs. the source .so.
-$(BLOBS_DIR)/.blobs_built: $(HYBRIS_CORE) | $(BLOBS_DIR)
+# Generate the libhybris-core.so blob and assemble it. The architecture-scoped sentinel file
+# tracks whether it is up to date vs. the source .so.
+$(BLOB_STAMP): $(HYBRIS_CORE) | $(BLOBS_DIR)
 	@echo "=== Generating embedded library blobs ==="
 	@# ── libhybris-core.so blob ──
 	@ident=libhybris_core_so; \
@@ -135,12 +140,12 @@ $(BLOBS_DIR)/.blobs_built: $(HYBRIS_CORE) | $(BLOBS_DIR)
 	@touch $@
 	@echo "=== Blob generation complete ==="
 
-# All blob .o files are created atomically by the .blobs_built recipe.
-# This empty rule tells Make "these targets exist after .blobs_built runs."
-$(EMBED_BLOB_OBJS): $(BLOBS_DIR)/.blobs_built
+# All blob .o files are created atomically by the blob-stamp recipe.
+# This empty rule tells Make "these targets exist after the blob stamp is built."
+$(EMBED_BLOB_OBJS): $(BLOB_STAMP)
 	@:
 
-gen-blobs: $(BLOBS_DIR)/.blobs_built
+gen-blobs: $(BLOB_STAMP)
 
 # ── Embedded loader ───────────────────────────────────────────────────────────
 
@@ -172,7 +177,7 @@ $(TEST_TARGET): tests/test_drm_linux.c drm_linux.c drm_types.h
 clean-objs:
 	rm -f $(OBJS) $(HYBRIS_OBJS) $(NATIVE_OBJS) $(TEST_TARGET)
 	rm -rf $(STUB_DIR)
-	rm -rf $(BLOBS_DIR)
+	rm -rf $(BLOBS_ROOT)
 
 # Everything `make` produced, including the library itself.
 clean: clean-objs

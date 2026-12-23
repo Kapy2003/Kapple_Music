@@ -79,6 +79,51 @@ test('_xfAnalyzeEnding: abrupt ending → long fade, fade-out → short', () => 
     assert.ok(d >= 2 && d < 10, `fading tail → shorter than max (got ${d})`);
 });
 
+// ── _xfTrackUserVolume / _xfTailFade / _xfRamp (Issue #26) ────────────────────
+test('crossfade: ignores post-fade zero volumechange, keeps manual slider, ramps VLC gain separately', () => {
+    const prelude = `
+        const XF_AUTO_SEC = 6, XF_STEPS = 20, XF_MIN_STEP_MS = 200, XF_MAX_STEP_MS = 500;
+        let _crossfadeMode = 'manual', _crossfadeSec = 4, _vlcMode = false;
+        let _xfBaseVol = 0.8, _xfRamping = false, _xfFadedZero = false, _xfVlcGain = 1;
+        let _xfTimer = null, _xfSkipNextFadeIn = false, _audioAnalysis = { fadeOut: { startMs: 1000, endMs: 11000 } };
+        let _xfPlanSession = null, _xfPlannedSec = null, _xfRmsHist = [], _crossfadeManual = 4;
+        let timer = null, applied = 0;
+        const setInterval = (fn) => { timer = fn; return 1; };
+        const clearInterval = () => { timer = null; };
+        const _scVlcReapply = () => { applied++; };
+        const _xfDecision = () => 'fade';
+        const _xfAdaptiveDuration = () => 3;
+    `;
+    const ctx = sandbox(prelude, ['_xfCancel', '_xfTrackUserVolume', '_xfFadeInSec', '_xfRamp', '_xfFadeIn', '_xfFadeOut', '_xfTailFade'], PB);
+    const drain = () => { for (let n = 0; n < 50 && vm.runInContext('timer !== null', ctx); n++) vm.runInContext('timer()', ctx); };
+    // 1. Trailing async volumechange(0) after fade-out finishes does not zero _xfBaseVol; user change does.
+    const audio = { volume: 0.8 };
+    ctx._xfFadeOut(audio, 4);
+    drain();
+    assert.equal(audio.volume, 0);
+    ctx._xfTrackUserVolume(audio);
+    assert.equal(vm.runInContext('_xfBaseVol', ctx), 0.8, 'trailing 0 ignored');
+    audio.volume = 0.5;
+    ctx._xfTrackUserVolume(audio);
+    assert.equal(vm.runInContext('_xfBaseVol', ctx), 0.5, 'real user volume change kept');
+
+    // 2. Manual mode ignores audio-analysis fadeOut (10s) and waits until remaining <= 4s.
+    assert.equal(ctx._xfTailFade(audio, 7, 's1'), 'pending', 'manual ignores 10s analysis');
+    assert.equal(ctx._xfTailFade(audio, 3.5, 's1'), 'done', 'manual triggers at <=4s');
+    vm.runInContext('_xfCancel(); _crossfadeMode = "auto"; _crossfadeSec = 6;', ctx);
+    assert.equal(ctx._xfTailFade(audio, 7, 's1'), 'done', 'auto uses 10s analysis');
+
+    // 3. VLC mode ramps _xfVlcGain via _scVlcReapply without touching audio.volume.
+    audio.volume = 0.7;
+    vm.runInContext('_vlcMode = true; _crossfadeMode = "manual"; _crossfadeSec = 4; _xfVlcGain = 1; applied = 0;', ctx);
+    ctx._xfFadeIn(audio);
+    assert.equal(audio.volume, 0.7, 'VLC fade does not touch audio.volume');
+    assert.equal(vm.runInContext('_xfVlcGain', ctx), 0, 'VLC fade starts at gain 0');
+    drain();
+    assert.equal(vm.runInContext('_xfVlcGain', ctx), 1, 'VLC fade finishes at gain 1');
+    assert.ok(vm.runInContext('applied', ctx) > 0, 'VLC fade called _scVlcReapply');
+});
+
 // ── _scFindBox / _scParseLoudnessBase (ludt loudness parse) ───────────────────
 test('ludt parser: extracts program loudness (V/4 − 57.75)', () => {
     const ctx = sandbox('', ['_scFindBox', '_scFindPath', '_scParseLoudnessBase'], PB);

@@ -381,6 +381,7 @@ const _origFnApply    = Function.prototype.apply;
 let _vlcMode       = false; // true when VLC is handling playback (MSE bypassed)
 let _vlcPosMs      = 0;     // last polled VLC position (frozen during seek)
 let _vlcPaused     = false; // virtual paused state (overrides audio.paused in VLC mode)
+let _vlcXfDone     = false; // crossfade tail decision finished for current VLC track
 // Mixer follow, transport controller, poll generation and EOF tolerance below are adapted from PR #1 (https://github.com/Kapy2003/Kapple_Music/pull/1).
 let _vlcSyncVolume = null; // current track UI follows external mixer changes
 const _VLC_VOL_KEY = 'kapple.vlcVolume';
@@ -3877,6 +3878,9 @@ function _vlcUpdatePosition(posMs, state, mkAudio) {
         if (_mkInstance) bridgeDuration(_mkInstance, _durationSec);
     }
     if (_vlcPosMs !== prevPos) mkAudio.dispatchEvent(new Event('timeupdate'));
+    if (!_vlcXfDone && _durationSec > 0 && _vlcPosMs > 0 && !_vlcPaused && !_vlcSeekFrozen) {
+        if (_xfTailFade(mkAudio, _durationSec - _vlcPosMs / 1000, _sessionId) === 'done') _vlcXfDone = true;
+    }
     // Update MPRIS position every ~1s (every 4 ticks × 250ms).
     if (++_vlcTickCount % 4 === 0) {
         window.kappleBridge?.mprisUpdate?.({ position: _vlcPosMs * 1000 }); // ms → µs
@@ -4675,42 +4679,11 @@ async function _setupMSEPath(mkAudio, sess, mk, ctrl, t0) {
             if (_crossfadeMode === 'adaptive') _xfPlanAdaptive();
         }
 
-        // When audio analysis reports a fadeOut window, use it as the effective
-        // crossfade duration instead of the user-configured or adaptive value.
-        // fadeOut.endMs marks full silence; startMs is when the decay begins.
-        const analysisCrossfadeSec = _audioAnalysis?.fadeOut
-            ? Math.max(1, (_audioAnalysis.fadeOut.endMs - _audioAnalysis.fadeOut.startMs) / 1000)
-            : null;
-        const effectiveCrossfadeSec = analysisCrossfadeSec ?? _crossfadeSec;
-
-        if (!_xfFadedOut && effectiveCrossfadeSec > 0 && remaining <= effectiveCrossfadeSec) {
-            // Dynamic decision (Apple Music Android parity). 'wait' leaves
-            // _xfFadedOut false so we keep polling: if the station appends its
-            // pick before the track ends we still fade over the time that's left,
-            // turning "sometimes" into "every time".
-            const d = _xfDecision();
-            if (d === 'fade') {
-                if (analysisCrossfadeSec != null) {
-                    // Audio analysis path: use the actual fade window from Apple's data.
-                    // This is the exact duration Android uses in PlayerAudioFadeControl
-                    // when CrossFadeState.AUTOMATIC mode is backed by audio-analysis data.
-                    _xfFadedOut = true; _xfFadeOut(mkAudio, remaining, analysisCrossfadeSec);
-                } else if (_crossfadeMode === 'adaptive') {
-                    // Prefer the offline plan (computed from the cached ending);
-                    // fall back to live loudness sampling if it isn't ready.
-                    const dur = (_xfPlanSession === _sessionId && _xfPlannedSec != null)
-                        ? _xfPlannedSec : _xfAdaptiveDuration();
-                    if (remaining <= dur) { _xfFadedOut = true; _xfFadeOut(mkAudio, remaining, dur); }
-                    // else keep polling — re-evaluate as the ending approaches.
-                } else {
-                    _xfFadedOut = true; _xfFadeOut(mkAudio, remaining);
-                }
-            }
-            else if (d === 'skip-gapless') { _xfFadedOut = true; _xfSkipNextFadeIn = true; }
-            else if (d === 'skip')         { _xfFadedOut = true; }
-            // 'wait' → do nothing this tick; re-evaluate on the next timeupdate.
+        if (!_xfFadedOut) {
+            const xf = _xfTailFade(mkAudio, remaining, _sessionId);
+            if (xf === 'done' || xf === 'skip') _xfFadedOut = true;
         }
-        if (_gaplessArmed && (_xfFadedOut || effectiveCrossfadeSec <= 0)) {
+        if (_gaplessArmed && (_xfFadedOut || _crossfadeSec <= 0)) {
             mkAudio.removeEventListener('timeupdate', onGaplessTick);
         }
     };
@@ -4805,7 +4778,7 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     let _vlcVolPostedAt = 0;
     const _postVlcVol = (vol) => (_vlcVolPostedAt = performance.now(), fetch(`${ENGINE}/api/v1/vlc/volume`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ volume: Math.round(vol * _scFactor) }),
+        body: JSON.stringify({ volume: Math.round(vol * _scFactor * _xfVlcGain) }),
     }).catch(() => {}));
     // Expose a scaled-volume repost so Sound Check can reapply when the factor
     // changes mid-track. Cleared on the next reset via _resetPlaybackState.
@@ -4820,6 +4793,7 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
         finally { _vlcVolSetting = false; }
     };
     _vlcSyncVolume = (volume, muted) => {
+        if (_xfRamping || _xfVlcGain < 1) return; // don't persist crossfade gain as mixer volume
         if (!Number.isFinite(volume) || (volume <= 0 && !muted)) return;
         // A poll reply can predate our own volume POST; never let it undo the user's change.
         if (performance.now() - _vlcVolPostedAt < 1500) return;
@@ -4899,6 +4873,9 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     // Every track opens unmuted at the remembered level. The player otherwise
     // keeps whatever the previous track left it at, including a mute or a 0.
     // Mixer changes still reach _vlcVolPersist through _vlcSyncVolume.
+    _vlcXfDone = false;
+    _xfVlcGain = 1;
+    _xfFadeIn(mkAudio);
     _postVlcVol(_vlcVolume);
 
     if (ctrl.signal.aborted) return;
@@ -4921,6 +4898,8 @@ async function _setupVLCPath(mkAudio, sess, adamId, ctrl, t0) {
     console.log(`[Kapple Music Engine] VLC playing +${((performance.now()-t0)/1000).toFixed(2)}s`);
 
     ctrl.signal.addEventListener('abort', () => {
+        _xfCancel();
+        _xfVlcGain = 1;
         unbridgeDuration();
         stopVLCPoll();
         _stopLyricsFreeze();
@@ -5235,6 +5214,7 @@ async function handleTrackChange(mk) {
             setPlayState(PLAY_STATE.STREAMING, `htc:aac:${adamId}`);
             await _setupMSEPath(mkAudio, sess, mk, ctrl, t0);
         } else {
+            _fetchAudioAnalysis(adamId, sf).catch(() => {});
             _vlcLive = true;
             setPlayState(PLAY_STATE.STREAMING, `htc:alac:${adamId}`);
             await _setupVLCPath(mkAudio, sess, adamId, ctrl, t0);
@@ -5822,14 +5802,12 @@ async function _scSetup() {
     } catch (_) {}
 }
 
-// ── Crossfade (AAC/MSE only) ──────────────────────────────────────────────────
+// ── Crossfade (AAC/MSE + VLC/lossless) ────────────────────────────────────────
 // OFF by default. True overlapping crossfade would require a second audio element
-// running the next track while MusicKit reloads it on the primary element —
-// desyncing the queue state machine. Instead this does a reversible fade
-// transition on the single element: ramp the tail of the outgoing track down and
-// the head of the incoming track up (element volume only, restored when off).
-// Combined with gapless auto-advance, the two ramps meet at the boundary for a
-// smooth handoff. Never touches the VLC/lossless path.
+// or player running the next track while MusicKit reloads it on the primary one.
+// Instead this does a reversible single-element fade transition: ramp the tail of
+// the outgoing track down and the head of the incoming track up (element volume on
+// AAC/MSE, separate _xfVlcGain multiplier on VLC so persisted volume stays intact).
 // Mode: 'off' | 'auto' (smart default) | 'adaptive' (analysis) | 'manual'.
 // _crossfadeSec is the EFFECTIVE arming window the fade engine reads;
 // _xfRecompute() derives it from the mode + manual seconds.
@@ -5841,6 +5819,8 @@ const XF_ADAPT_MIN   = 2;   // Adaptive: shortest fade (song already fading out)
 let _crossfadeSec    = 0;   // effective seconds (0 = off) — read throughout the fade engine
 let _xfBaseVol    = null; // user's chosen volume (0..1), tracked outside our ramps
 let _xfRamping    = false;
+let _xfFadedZero  = false; // ignore async volumechange(0) emitted right after fade-out completes
+let _xfVlcGain    = 1;     // VLC fade multiplier (0..1); keeps _vlcVolPersist/_vlcMuted intact
 let _xfTimer      = null;
 let _xfSkipNextFadeIn = false; // set when a gapless album pair skips the fade-out
 let _xfPreserveGapless = true; // pref 'xf-preserve-gapless': skip crossfade for sequential album tracks
@@ -5862,14 +5842,24 @@ function _xfRecompute() {
                   : 0;
     if (_crossfadeSec <= 0) {
         _xfCancel();
-        const a = getMKAudio();
-        if (a && _xfBaseVol != null) { try { a.volume = _xfBaseVol; } catch (_) {} }
+        _xfFadedZero = false;
+        _xfVlcGain = 1;
+        if (_vlcMode) _scVlcReapply?.();
+        else {
+            const a = getMKAudio();
+            if (a && _xfBaseVol != null) { try { a.volume = _xfBaseVol; } catch (_) {} }
+        }
     }
 }
 
 function _xfCancel() { if (_xfTimer) { clearInterval(_xfTimer); _xfTimer = null; } _xfRamping = false; }
 
-function _xfTrackUserVolume(audio) { if (!_xfRamping) _xfBaseVol = audio.volume; }
+function _xfTrackUserVolume(audio) {
+    // volumechange fires asynchronously after the final ramp tick clears _xfRamping.
+    if (_xfRamping || (_xfFadedZero && audio.volume === 0)) return;
+    _xfFadedZero = false;
+    _xfBaseVol = audio.volume;
+}
 
 // Fade-in length for the incoming track: match the manual seconds, else the
 // smart default (Adaptive fades in over the default; the outgoing tail is what
@@ -6018,7 +6008,8 @@ const XF_MAX_STEP_MS = 500;
 
 function _xfRamp(audio, to, durSec, onDone) {
     _xfCancel();
-    const from = audio.volume;
+    const isVlc = _vlcMode;
+    const from  = isVlc ? _xfVlcGain : audio.volume;
     // Derive spacing from the duration, then clamp; recompute steps so the ramp
     // still finishes in durSec after clamping.
     const rawMs   = (durSec * 1000) / XF_STEPS;
@@ -6027,17 +6018,32 @@ function _xfRamp(audio, to, durSec, onDone) {
     let i = 0; _xfRamping = true;
     _xfTimer = setInterval(() => {
         i++;
-        try { audio.volume = Math.max(0, Math.min(1, from + (to - from) * (i / steps))); } catch (_) {}
-        if (i >= steps) { _xfCancel(); onDone?.(); }
+        const v = Math.max(0, Math.min(1, from + (to - from) * (i / steps)));
+        if (isVlc) { _xfVlcGain = v; _scVlcReapply?.(); }
+        else { try { audio.volume = v; } catch (_) {} }
+        if (i >= steps) {
+            if (!isVlc) _xfFadedZero = (to === 0);
+            _xfCancel(); onDone?.();
+        }
     }, stepMs);
 }
 
 function _xfFadeIn(audio) {
     if (_crossfadeSec <= 0 || !audio) return;
     _xfRmsHist = []; _xfPlannedSec = null; _xfPlanSession = null; // fresh track — reset Adaptive state
+    _xfFadedZero = false;
     // Gapless album pair: the previous track skipped its fade-out, so this track
     // must start at full volume (no dip) to preserve the seamless transition.
-    if (_xfSkipNextFadeIn) { _xfSkipNextFadeIn = false; return; }
+    if (_xfSkipNextFadeIn) {
+        _xfSkipNextFadeIn = false;
+        if (_vlcMode) { _xfVlcGain = 1; _scVlcReapply?.(); }
+        return;
+    }
+    if (_vlcMode) {
+        _xfVlcGain = 0;
+        _xfRamp(audio, 1, _xfFadeInSec());
+        return;
+    }
     if (_xfBaseVol == null) _xfBaseVol = audio.volume || 1;
     _xfRamping = true;
     try { audio.volume = 0; } catch (_) {}
@@ -6049,6 +6055,36 @@ function _xfFadeOut(audio, remainingSec, forceDur) {
     if (_crossfadeSec <= 0 || !audio) return;
     const len = forceDur != null ? forceDur : _crossfadeSec;
     _xfRamp(audio, 0, Math.max(0.2, Math.min(len, remainingSec)));
+}
+
+// Shared tail trigger for AAC/MSE and VLC. Manual mode honors the user's slider
+// even when Apple audio-analysis provides a fadeOut window.
+// ponytail: VLC has no live analyser on the silent MSE element, so Adaptive without
+// audio-analysis falls back to XF_AUTO_SEC; add a Go-side RMS probe if needed.
+function _xfTailFade(audio, remainingSec, sessionId) {
+    if (_crossfadeSec <= 0 || remainingSec <= 0) return 'skip';
+    const analysisSec = (_crossfadeMode !== 'manual' && _audioAnalysis?.fadeOut)
+        ? Math.max(1, (_audioAnalysis.fadeOut.endMs - _audioAnalysis.fadeOut.startMs) / 1000)
+        : null;
+    const effectiveSec = analysisSec ?? _crossfadeSec;
+    if (remainingSec > effectiveSec) return 'pending';
+    const d = _xfDecision();
+    if (d === 'fade') {
+        if (analysisSec != null) {
+            _xfFadeOut(audio, remainingSec, analysisSec);
+        } else if (_crossfadeMode === 'adaptive') {
+            const dur = (!_vlcMode && _xfPlanSession === sessionId && _xfPlannedSec != null)
+                ? _xfPlannedSec : (_vlcMode ? XF_AUTO_SEC : _xfAdaptiveDuration());
+            if (remainingSec > dur) return 'pending';
+            _xfFadeOut(audio, remainingSec, dur);
+        } else {
+            _xfFadeOut(audio, remainingSec);
+        }
+        return 'done';
+    }
+    if (d === 'skip-gapless') { _xfSkipNextFadeIn = true; return 'done'; }
+    if (d === 'skip') return 'done';
+    return 'pending';
 }
 
 function _xfSetMode(mode) {
@@ -10708,7 +10744,7 @@ window.kappleGetQueueInfo = function () {
         body.appendChild(makeRow('Loudness Normalisation', scToggle,
             'Normalize track loudness to a consistent level (experimental)', false));
 
-        // ── Crossfade (AAC only) ──────────────────────────────────────────────
+        // ── Crossfade (single-element fade) ───────────────────────────────────
         // Mode selector: Off / Automatic / Manual. Automatic uses Apple's default
         // length with the dynamic skip logic; Manual exposes a 1–12s slider.
         const _xfModes = ['off', 'auto', 'adaptive', 'manual'];
@@ -10764,7 +10800,7 @@ window.kappleGetQueueInfo = function () {
             { value: 'manual',   label: 'Manual' },
         ], (mode) => { _xfSetMode(mode); xfApplyMode(mode); });
         body.appendChild(makeRow('Crossfade', xfModeWrap,
-            'Off · Smart (fixed) · Adaptive (per-track) · Manual — AAC only', false));
+            'Off · Smart (fixed) · Adaptive (per-track) · Manual — single-element fade', false));
         body.appendChild(xfSecRow);
         body.appendChild(gaplessRow);
         body.appendChild(stationRow);

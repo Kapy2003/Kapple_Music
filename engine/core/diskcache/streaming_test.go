@@ -2,6 +2,7 @@ package diskcache
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -226,6 +227,35 @@ func TestStreamingReader_SeekPastWrittenBlocksUntilData(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Read did not wake after data arrived")
+	}
+	spw.Commit()
+}
+
+func TestStreamingReader_WaitForBytes(t *testing.T) {
+	c, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spw, _ := c.BeginStreamingPut("prebuffer", "alac")
+	r := spw.NewReader()
+	defer r.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		done <- r.WaitForBytes(ctx, 1024)
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	spw.Write(make([]byte, 1024))
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("WaitForBytes: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("WaitForBytes did not wake after startup buffer arrived")
 	}
 	spw.Commit()
 }

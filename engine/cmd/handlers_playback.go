@@ -262,6 +262,7 @@ func (s *APIServer) handlePlaybackAudio(w http.ResponseWriter, r *http.Request) 
 	// colliding with same-AssetID song cache entries.
 	if s.diskCache != nil && sess.Type != "mv" && seekSec == 0 {
 		qualifier := sess.Codec
+		cacheKey := audioCacheKey{sess.AssetID, qualifier}
 		if f, ok := s.diskCache.Get(sess.AssetID, qualifier); ok {
 			defer f.Close()
 			w.Header().Set("Content-Type", "audio/mp4")
@@ -319,7 +320,7 @@ func (s *APIServer) handlePlaybackAudio(w http.ResponseWriter, r *http.Request) 
 			}
 
 			if spw, _ := s.diskCache.BeginStreamingPut(sess.AssetID, qualifier); spw != nil {
-				s.startCacheDownload(id, spw)
+				s.startCacheDownload(id, cacheKey, spw)
 				w.Header().Set("Content-Type", "audio/mp4")
 				w.Header().Set("Accept-Ranges", "bytes")
 				reader := spw.NewReader()
@@ -338,7 +339,7 @@ func (s *APIServer) handlePlaybackAudio(w http.ResponseWriter, r *http.Request) 
 		// MSE reads sequentially, so no Range handling is needed on first play; replays
 		// hit the committed file above via http.ServeContent.
 		if spw, _ := s.diskCache.BeginStreamingPut(sess.AssetID, qualifier); spw != nil {
-			s.startCacheDownload(id, spw)
+			s.startCacheDownload(id, cacheKey, spw)
 			w.Header().Set("Content-Type", "audio/mp4")
 			reader := spw.NewReader()
 			defer reader.Close()
@@ -389,14 +390,15 @@ func (s *APIServer) handlePlaybackAudio(w http.ResponseWriter, r *http.Request) 
 // startCacheDownload fills spw from the session's audio stream in the
 // background. The context is detached from any client so the cache still
 // commits when the listener disconnects mid-track (skip).
-func (s *APIServer) startCacheDownload(id string, spw *diskcache.StreamingPutWriter) {
+func (s *APIServer) startCacheDownload(id string, key audioCacheKey, spw *diskcache.StreamingPutWriter) {
 	vlog.Printf("[cache] startCacheDownload START: session=%s", id)
 	downloadCtx, cancel := context.WithTimeout(s.shutdownCtx, 15*time.Minute) // shutdownCtx: from PR #1 (https://github.com/Kapy2003/Kapple_Music/pull/1)
 	go func() {
 		defer cancel()
-		defer s.alac.done(id)
 		vlog.Printf("[cache] startCacheDownload calling pm.Stream: session=%s", id)
-		if err := s.pm.Stream(downloadCtx, id, pipeline.KindAudio, s.alac.writer(downloadCtx, id, spw)); err != nil {
+		err := s.pm.Stream(downloadCtx, id, pipeline.KindAudio, s.alac.writer(downloadCtx, key, spw))
+		s.alac.done(key)
+		if err != nil {
 			log.Printf("[cache] startCacheDownload pm.Stream ERROR: session=%s err=%v", id, err)
 			spw.Discard()
 		} else {
@@ -421,6 +423,7 @@ func (s *APIServer) handlePlaybackPrecache(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	qualifier := sess.Codec
+	cacheKey := audioCacheKey{sess.AssetID, qualifier}
 	if _, inCache := s.diskCache.Path(sess.AssetID, qualifier); inCache {
 		w.WriteHeader(http.StatusNoContent) // already in cache
 		return
@@ -428,12 +431,13 @@ func (s *APIServer) handlePlaybackPrecache(w http.ResponseWriter, r *http.Reques
 	bgCtx, cancel := context.WithTimeout(s.shutdownCtx, 10*time.Minute) // shutdownCtx: from PR #1
 	go func() {
 		defer cancel()
-		defer s.alac.done(id)
 		pw, err := s.diskCache.BeginPut(sess.AssetID, qualifier)
 		if err != nil || pw == nil {
 			return
 		}
-		if err := s.pm.Stream(bgCtx, id, pipeline.KindAudio, s.alac.writer(bgCtx, id, pw)); err != nil {
+		err = s.pm.Stream(bgCtx, id, pipeline.KindAudio, s.alac.writer(bgCtx, cacheKey, pw))
+		s.alac.done(cacheKey)
+		if err != nil {
 			pw.Discard()
 			return
 		}

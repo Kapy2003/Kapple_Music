@@ -5,6 +5,9 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+- Prebuffered streaming audio before VLC starts decoding and made it possible to cancel superseded loads while VLC is busy. Delayed seeks stay with the playback session that requested them.
+
 ## [1.3.2] - 2026-12-23
 
 ### Fixed

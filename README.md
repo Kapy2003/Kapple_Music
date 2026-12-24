@@ -117,7 +117,28 @@ A Wayland compositor with blur support (Hyprland, KWin) gives the best glass UI.
 
 ## Download & Install
 
-Two formats are available (both contain the same build):
+### Flatpak for Fedora Silverblue and other x86_64 Linux desktops
+
+Download `io.github.Kapy2003.KappleMusic.flatpak` from a release that includes it. Run the following commands from the directory containing the bundle. Flathub supplies the runtime. [GitHub Releases](https://github.com/Kapy2003/Kapple_Music/releases)
+
+```bash
+flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./io.github.Kapy2003.KappleMusic.flatpak
+flatpak run io.github.Kapy2003.KappleMusic
+```
+
+Settings, caches, playlists and FairPlay data use the Flatpak app's data directory under `~/.var/app/io.github.Kapy2003.KappleMusic/`. For downloads, choose an existing folder under Music, Downloads or Pictures in Settings. To upgrade a standalone bundle, download the newer bundle and repeat the install command with `--or-update`.
+
+The local build requires an x86_64 host, Git LFS, Node.js 22, Python 3, the Go version in `engine/go.mod`, a C/C++ toolchain, and development packages for VLC, libcurl and OpenSSL. Install Flatpak and Flatpak Builder as well. The builder fetches the SDK and Electron base from Flathub. The release workflow shows the build dependencies and VLC codec setup for Ubuntu 22.04. [Release workflow](.github/workflows/release.yml)
+
+```bash
+git lfs pull
+make flatpak
+```
+
+The build writes `dist/io.github.Kapy2003.KappleMusic.flatpak`.
+
+Two non-Flatpak formats are available (both contain the same build):
 
 | | Format | Size | Best for |
 |:-:|---|--:|---|

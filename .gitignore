@@ -15,7 +15,6 @@ electron/chromedriver/
 electron/debug_app.py
 
 # Electron: auto-generated JS bundles (rebuilt by esbuild from src/)
-electron/engine-bundle.js
 electron/engine-sse-bundle.js
 electron/renderer-bundle.js
 electron/smart-cache-bundle.js

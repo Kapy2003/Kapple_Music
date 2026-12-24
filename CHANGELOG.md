@@ -5,6 +5,14 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Added
+- Added an x86_64 Flatpak bundle with desktop integration, sandboxed downloads, and manual updates through GitHub Releases. The release workflow installs the bundle and checks FFmpeg and the playback engine before publishing.
+
+### Fixed
+- Advertised the Flatpak desktop entry and allowed the MPRIS D-Bus name so GNOME Shell can associate its media controls with Kapple Music.
+- Bundled the native VLC decoder dependencies and restored the Linux FFmpeg executable and shared-library symlinks.
+- Deferred the update check until its promise is assigned to prevent a startup race.
+
 ## [1.3.2] - 2026-12-23
 
 ### Fixed

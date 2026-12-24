@@ -17,9 +17,11 @@
   },
   "scripts": {
     "start": "node build-renderer.mjs && electron .",
-    "dist": "npm run build:drm && npm run build:go && npm run build:engine && npm run build:vlc && electron-builder --linux AppImage",
+    "dist": "npm run build:linux && electron-builder --linux AppImage",
+    "dist:dir": "npm run build:linux && electron-builder --linux dir",
     "postdist": "rm -f dist/builder-debug.yml dist/builder-effective-config.yaml",
     "clean": "bash ../scripts/clean.sh",
+    "build:linux": "npm run build:drm && npm run build:go && npm run build:engine && npm run build:vlc",
     "build:drm": "make -C ../drm libdrm_client.so android-stubs",
     "build:engine": "node build-renderer.mjs",
     "build:go": "bash ../scripts/build-engine.sh dist/resources -ldflags=\"-w -s\" -trimpath",

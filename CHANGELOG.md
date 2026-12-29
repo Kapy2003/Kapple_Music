@@ -6,7 +6,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ## [Unreleased]
 
 ### Added
-- **Always-On Debug Logs & Folder Button**: always write `~/Kapple-Music-Logs/latest.log` (rotating the prior run to `previous.log`) without requiring a terminal or `KAPPLE_DEBUG=1`, and added an **Open Logs Folder** button in Settings so users can attach logs easily to bug reports.
+- **Always-On Debug Logs & Issue Reporting**: always write `~/Kapple-Music-Logs/latest.log` (rotating the prior run to `previous.log`) without requiring a terminal or `KAPPLE_DEBUG=1`, and added **Open Logs Folder** and **Report Issue…** buttons in Settings (opens a pre-filled GitHub issue with environment info and the recent log tail).
 
 ## [1.3.3] - 2026-12-29
 

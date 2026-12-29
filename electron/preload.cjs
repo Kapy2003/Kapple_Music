@@ -113,6 +113,7 @@ if (IS_APPLE_MUSIC) {
     eqOpenFile:   (filters)           => ipcRenderer.invoke('eq:open-file', filters ? { filters } : undefined),
     chooseDownloadDir: ()             => ipcRenderer.invoke('dialog:choose-download-dir'),
     openLogsFolder:    ()             => ipcRenderer.invoke('logs:open-folder'),
+    reportIssue:       ()             => ipcRenderer.invoke('logs:report-issue'),
     mprisUpdate:    (d)         => ipcRenderer.send('mpris:update', d),
     onMprisCmd:     (cb)        => ipcRenderer.on('mpris:cmd', (_, cmd) => cb(cmd)),
     mediaCmd:       (c)         => ipcRenderer.send('media:cmd', c),

@@ -33,7 +33,7 @@ function extractFn(src, name) {
 // Build a sandbox with the given prelude + extracted functions, return the context.
 function sandbox(prelude, fnNames, src) {
     const code = prelude + '\n' + fnNames.map(n => extractFn(src, n)).join('\n');
-    const ctx = { crypto, Buffer, DataView, Uint8Array, Float32Array, String, Math, Number, console };
+    const ctx = { crypto, Buffer, DataView, Uint8Array, Float32Array, String, Math, Number, URL, console };
     vm.createContext(ctx);
     vm.runInContext(code + '\n;globalThis.__ok=true;', ctx);
     return ctx;
@@ -50,6 +50,23 @@ test('_xfAreSequential: consecutive same-album tracks are sequential', () => {
     assert.equal(ctx._xfAreSequential(A, { ...B, artistName: 'Z' }), false, 'different artist');
     assert.equal(ctx._xfAreSequential(A, { ...B, trackNumber: undefined }), false, 'missing track#');
     assert.equal(ctx._xfAreSequential(null, B), false);
+});
+
+// ── buildIssueUrl (Report Issue button) ───────────────────────────────────────
+test('buildIssueUrl: pre-fills GitHub issue with env and bounded log tail', () => {
+    const ctx = sandbox('', ['buildIssueUrl'], MAIN);
+    const huge = Array.from({ length: 200 }, (_, i) => `[line ${i}] error {code=${i}}`).join('\n');
+    const url = ctx.buildIssueUrl({
+        version: '1.3.3', platform: 'linux', arch: 'x64', release: '6.12.0',
+        desktop: 'Hyprland', sessionType: 'wayland', installMode: 'AppImage', logText: huge,
+    });
+    const parsed = new URL(url);
+    assert.equal(parsed.origin + parsed.pathname, 'https://github.com/Kapy2003/Kapple_Music/issues/new');
+    assert.ok(url.length < 8000, `URL too long: ${url.length}`);
+    const body = parsed.searchParams.get('body');
+    assert.ok(body.includes('v1.3.3') && body.includes('Hyprland (wayland)') && body.includes('AppImage'));
+    assert.ok(body.includes('[line 199]'), 'keeps newest log lines');
+    assert.ok(!body.includes('[line 0]'), 'drops oldest log lines');
 });
 
 // ── _hotkeyActionFor ──────────────────────────────────────────────────────────

@@ -11177,9 +11177,14 @@ window.kappleGetQueueInfo = function () {
 
         row.append(btn, msg);
         body.appendChild(row);
+        const logsBtns = document.createElement('div');
+        logsBtns.style.cssText = 'display:flex;gap:6px;';
         const logsBtn = makeBtn('Open Logs Folder');
         logsBtn.onclick = () => { window.kappleBridge?.openLogsFolder?.().catch(() => {}); };
-        body.appendChild(makeRow('Debug Logs', logsBtn, '~/Kapple-Music-Logs/latest.log', false));
+        const reportBtn = makeBtn('Report Issue…');
+        reportBtn.onclick = () => { window.kappleBridge?.reportIssue?.().catch(() => {}); };
+        logsBtns.append(logsBtn, reportBtn);
+        body.appendChild(makeRow('Debug Logs', logsBtns, '~/Kapple-Music-Logs/latest.log', false));
         return wrap;
     }
 

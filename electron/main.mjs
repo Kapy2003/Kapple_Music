@@ -1786,6 +1786,53 @@ ipcMain.handle('logs:open-folder', async () => {
     mkdirSync(LOGS_DIR, { recursive: true });
     return shell.openPath(LOGS_DIR);
 });
+function buildIssueUrl(info) {
+    const { version, platform, arch, release, desktop, sessionType, installMode, logText } = info;
+    // Keep the encoded query string safely under GitHub's ~8 KB URL limit.
+    const tail = (logText || '').split(/\r?\n/).slice(-40).join('\n').slice(-2000);
+    const body = [
+        '### Environment',
+        `- Version: v${version}`,
+        `- OS: ${platform} ${release} (${arch})`,
+        `- Desktop: ${desktop || 'unknown'} (${sessionType || 'unknown'})`,
+        `- Install: ${installMode}`,
+        '',
+        '### What happened',
+        '',
+        '### Recent log (`~/Kapple-Music-Logs/latest.log`)',
+        '```text',
+        tail || '(empty — attach ~/Kapple-Music-Logs/latest.log)',
+        '```',
+        '_Attach `~/Kapple-Music-Logs/latest.log` (or `previous.log` if it crashed) for the full log._',
+    ].join('\n');
+    const u = new URL('https://github.com/Kapy2003/Kapple_Music/issues/new');
+    u.searchParams.set('body', body);
+    return u.toString();
+}
+ipcMain.handle('logs:report-issue', async () => {
+    let logText = '';
+    try {
+        const p = path.join(LOGS_DIR, 'latest.log');
+        const start = Math.max(0, statSync(p).size - 8192);
+        for await (const chunk of createReadStream(p, { start, encoding: 'utf8' })) logText += chunk;
+        if (start > 0) {
+            const nl = logText.indexOf('\n');
+            if (nl !== -1) logText = logText.slice(nl + 1);
+        }
+    } catch { }
+    const url = buildIssueUrl({
+        version: app.getVersion(),
+        platform: process.platform,
+        arch: process.arch,
+        release: os.release(),
+        desktop: process.env.XDG_CURRENT_DESKTOP,
+        sessionType: process.env.XDG_SESSION_TYPE,
+        installMode: process.env.APPIMAGE ? 'AppImage' : (app.isPackaged ? 'installed' : 'dev'),
+        logText,
+    });
+    await shell.openExternal(url);
+    return url;
+});
 ipcMain.handle('downloads:list', async () => {
     let dir = path.join(os.homedir(), 'Music', 'Kapple-Music-Downloads');
     try {

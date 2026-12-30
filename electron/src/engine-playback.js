@@ -802,6 +802,20 @@ function _warnIfOurSourceCleared(el, how) {
         (new Error().stack || '').split('\n').slice(2, 8).join('\n'));
 }
 
+// MusicKit reads a muted element as volume 0 and the web player saves that for the
+// next launch, so keep it from seeing the mutes we use for the VLC handoff.
+function hideHandoffMutes() {
+    const nativeSet = _nativeMutedSet;
+    const muted = new WeakSet();
+    _nativeMutedSet = function (v) {
+        if (v) muted.add(this); else muted.delete(this);
+        nativeSet.call(this, v);
+    };
+    window.addEventListener('volumechange', (e) => {
+        if (e.isTrusted && muted.has(e.target)) e.stopImmediatePropagation();
+    }, true);
+}
+
 function blockAppleCDN() {
     if (window.__kappleCDNBlocked) return;
     window.__kappleCDNBlocked = true;
@@ -6548,6 +6562,7 @@ async function setup() {
     window.__kappleEngineMounted = true;
 
     blockAppleCDN();
+    hideHandoffMutes();
 
     // Suppress Apple Music's spurious error dialog triggered by PlayActivity.stop()
     // throwing "A method was called without a previous descriptor" during setQueue.

@@ -5,6 +5,8 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+- Prebuffered streaming audio before VLC starts decoding and made it possible to cancel superseded loads while VLC is busy. Delayed seeks stay with the playback session that requested them.
 ### Added
 - **Always-On Debug Logs & Folder Button**: always write `~/Kapple-Music-Logs/latest.log` (rotating the prior run to `previous.log`) without requiring a terminal or `KAPPLE_DEBUG=1`, and added an **Open Logs Folder** button in Settings so users can attach logs easily to bug reports.
 

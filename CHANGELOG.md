@@ -8,6 +8,9 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 ### Added
 - **Always-On Debug Logs & Folder Button**: always write `~/Kapple-Music-Logs/latest.log` (rotating the prior run to `previous.log`) without requiring a terminal or `KAPPLE_DEBUG=1`, and added an **Open Logs Folder** button in Settings so users can attach logs easily to bug reports.
 
+### Fixed
+- **Mini Player Position**: the mini player now reopens where it was last left instead of in the center of the screen.
+
 ## [1.3.3] - 2026-12-29
 
 ### Fixed

@@ -1,0 +1,55 @@
+# Wraps the unpacked x86_64 Electron build produced by make flatpak or the release workflow.
+app-id: io.github.Kapy2003.KappleMusic
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '25.08'
+command: kapple-music
+# Older Flatpak Builder releases require a legacy compose tool in the SDK.
+appstream-compose: false
+build-options:
+  no-debuginfo: true
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.mpris.MediaPlayer2.kapple_music
+  - --filesystem=xdg-download
+  - --filesystem=xdg-music
+  - --filesystem=xdg-pictures
+  - --env=ELECTRON_TRASH=gio
+modules:
+  - name: kapple-music
+    buildsystem: simple
+    build-commands:
+      - test -x unpacked/kapple-music
+      - test -f unpacked/resources/app.asar
+      - test -x unpacked/resources/engine
+      - test -f unpacked/resources/libdrm_client.so
+      - test -f unpacked/resources/vlc/libvlc.so.5
+      - mkdir -p /app/lib/kapple-music
+      - cp -a unpacked/. /app/lib/kapple-music/
+      - chmod 755 /app/lib/kapple-music/resources/ffmpeg/bin/ffmpeg
+      - install -Dm755 kapple-music.sh /app/bin/kapple-music
+      - install -Dm644 io.github.Kapy2003.KappleMusic.png /app/share/icons/hicolor/512x512/apps/io.github.Kapy2003.KappleMusic.png
+      - install -Dm644 io.github.Kapy2003.KappleMusic.desktop /app/share/applications/io.github.Kapy2003.KappleMusic.desktop
+      - install -Dm644 io.github.Kapy2003.KappleMusic.metainfo.xml /app/share/metainfo/io.github.Kapy2003.KappleMusic.metainfo.xml
+    sources:
+      - type: dir
+        path: ../electron/dist/linux-unpacked
+        dest: unpacked
+      - type: file
+        path: kapple-music.sh
+      - type: file
+        path: io.github.Kapy2003.KappleMusic.png
+      - type: file
+        path: io.github.Kapy2003.KappleMusic.desktop
+      - type: file
+        path: io.github.Kapy2003.KappleMusic.metainfo.xml

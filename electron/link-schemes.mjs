@@ -18,8 +18,8 @@ export function normalizeSelection(list) {
 }
 
 // The desktop file Linux associates with our schemes.
-export function linuxDesktopId() {
-    return 'kapple-music.desktop';
+export function linuxDesktopId(env = process.env) {
+    return env.FLATPAK_ID ? `${env.FLATPAK_ID}.desktop` : 'kapple-music.desktop';
 }
 
 // Drop `x-scheme-handler/<scheme>=…` associations that point at `desktopId` from the text of a
@@ -144,6 +144,7 @@ export function createLinkSchemeManager({ app, loadPrefs, savePrefs, plat = proc
     // Make the system match the saved choices. Only schemes we registered ourselves are ever
     // unregistered, so another app's claim is never removed.
     function apply() {
+        if (env.FLATPAK_ID) return;
         const prefs = loadPrefs();
         const want = new Set(normalizeSelection(prefs.linkSchemes));
         const applied = new Set(normalizeSelection(prefs.linkSchemesApplied));
@@ -158,7 +159,9 @@ export function createLinkSchemeManager({ app, loadPrefs, savePrefs, plat = proc
     }
 
     // Schemes offered on this platform (the Windows aliases are meaningless elsewhere).
-    const offered = () => APPLE_SCHEMES.filter(s => !s.windowsOnly || plat === 'win32');
+    const offered = () => env.FLATPAK_ID
+        ? []
+        : APPLE_SCHEMES.filter(s => !s.windowsOnly || plat === 'win32');
 
     function list() {
         const want = new Set(selection());

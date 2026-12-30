@@ -25,3 +25,19 @@ test('the Windows installer registers kapple-music:// and kapple://', () => {
     const schemes = pkg.build.protocols.flatMap(p => p.schemes);
     assert.deepEqual(schemes, ['kapple-music', 'kapple']);
 });
+
+test('Flatpak permits the MPRIS bus name and publishes its own desktop entry to GNOME', () => {
+    const manifest = read('../../flatpak/io.github.Kapy2003.KappleMusic.yml');
+    const main = read('../main.mjs');
+    const desktop = read('../../flatpak/io.github.Kapy2003.KappleMusic.desktop');
+    assert.match(main, /name:\s*'kapple_music'/);
+    assert.match(manifest, /--own-name=org\.mpris\.MediaPlayer2\.kapple_music/);
+    assert.match(main, /desktopEntry:\s*process\.env\.FLATPAK_ID\s*\|\|\s*'kapple-music'/);
+    assert.match(desktop, /^Exec=kapple-music %u$/m);
+});
+
+test('Flatpak exports only the built-in Kapple Music schemes', () => {
+    const desktop = read('../../flatpak/io.github.Kapy2003.KappleMusic.desktop');
+    const mimeTypes = desktop.match(/^MimeType=(.+)$/m)?.[1].split(';').filter(Boolean);
+    assert.deepEqual(mimeTypes, ['x-scheme-handler/kapple-music', 'x-scheme-handler/kapple']);
+});

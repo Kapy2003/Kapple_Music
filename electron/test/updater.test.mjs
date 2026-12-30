@@ -136,6 +136,7 @@ test('applyAppImageUpdate returns not-appimage when running unpacked or outside 
 });
 
 test('detectInstallMode correctly classifies appimage, installed and dev modes', () => {
+    assert.equal(detectInstallMode({ envFlatpakId: 'io.github.Kapy2003.KappleMusic' }).mode, 'flatpak');
     assert.equal(detectInstallMode({ envAppImage: '/tmp/test.AppImage' }).mode, 'appimage');
 
     const tmpDir = path.join(os.tmpdir(), `kapple-detect-test-${Date.now()}`);
@@ -150,6 +151,64 @@ test('detectInstallMode correctly classifies appimage, installed and dev modes',
     } finally {
         if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true });
     }
+});
+
+test('checkAppUpdate reports Flatpak releases without offering an automatic bundle update', async () => {
+    let fetchCount = 0;
+    const mockRelease = {
+        tag_name: 'v1.2.0',
+        html_url: 'https://github.com/Kapy2003/Kapple_Music/releases/tag/v1.2.0',
+        body: 'Flatpak bundle release',
+        assets: [
+            {
+                name: 'io.github.Kapy2003.KappleMusic.flatpak',
+                browser_download_url: 'https://example.com/KappleMusic.flatpak',
+                size: 100000000,
+            },
+        ],
+    };
+    const res = await checkAppUpdate({
+        currentVersion: '1.1.1',
+        envFlatpakId: 'io.github.Kapy2003.KappleMusic',
+        netFetch: async () => {
+            fetchCount++;
+            return { ok: true, status: 200, json: async () => mockRelease };
+        },
+        force: true,
+    });
+    assert.equal(res.hasUpdate, true);
+    assert.equal(res.latestVersion, '1.2.0');
+    assert.equal(res.installMode, 'flatpak');
+    assert.equal(res.isFlatpak, true);
+    assert.equal(res.assetName, null);
+    assert.equal(res.assetUrl, null);
+    assert.equal(fetchCount, 1);
+});
+
+test('checkAppUpdate ignores releases without a Flatpak bundle in Flatpak mode', async () => {
+    const mockFetch = async () => ({
+        ok: true,
+        json: async () => ({
+            tag_name: 'v1.2.0',
+            assets: [{ name: 'Kapple-Music-1.2.0-x86_64.AppImage', browser_download_url: 'https://example.com/KappleMusic.AppImage' }],
+        }),
+    });
+    const appImage = await checkAppUpdate({
+        currentVersion: '1.1.1',
+        envAppImage: '/tmp/test.AppImage',
+        netFetch: mockFetch,
+        force: true,
+    });
+    assert.equal(appImage.hasUpdate, true);
+
+    const flatpak = await checkAppUpdate({
+        currentVersion: '1.1.1',
+        envFlatpakId: 'io.github.Kapy2003.KappleMusic',
+        netFetch: mockFetch,
+    });
+    assert.equal(flatpak.installMode, 'flatpak');
+    assert.equal(flatpak.hasUpdate, false);
+    assert.equal(flatpak.assetUrl, null);
 });
 
 test('downloadAsset reports progress and marks file executable', async () => {

@@ -119,15 +119,14 @@ $(BLOBS_DIR):
 
 # Generate the libhybris-core.so blob and assemble it. The sentinel file tracks whether it is
 # up to date vs. the source .so.
-$(BLOBS_DIR)/.blobs_built: $(HYBRIS_CORE) | $(BLOBS_DIR)
+$(BLOBS_DIR)/.blobs_built: $(HYBRIS_CORE) Makefile | $(BLOBS_DIR)
 	@echo "=== Generating embedded library blobs ==="
-	@# ── libhybris-core.so blob ──
-	@ident=libhybris_core_so; \
+	@readelf -h "$(HYBRIS_CORE)" >/dev/null 2>&1 || { echo "Expected an ELF library at $(HYBRIS_CORE). Run git lfs pull." >&2; exit 1; }
+	@set -e; ident=libhybris_core_so; \
 	 printf '.section .rodata."%s"\n.global %s_data\n.global %s_size\n.global %s_data_end\n.type %s_data, @object\n.type %s_size, @object\n.type %s_data_end, @object\n\n%s_data:\n' \
 	     "libhybris-core.so" "$$ident" "$$ident" "$$ident" "$$ident" "$$ident" "$$ident" "$$ident" \
 	     > $(BLOBS_DIR)/libhybris-core.so.S; \
-	 xxd -p $(HYBRIS_CORE) | sed 's/\(..\)/0x\1,/g' | sed 's/,$$//' | awk '{print "    .byte " $$0}' \
-	     >> $(BLOBS_DIR)/libhybris-core.so.S; \
+	 printf '    .incbin "%s"\n' "$(HYBRIS_CORE)" >> $(BLOBS_DIR)/libhybris-core.so.S; \
 	 printf '\n%s_data_end:\n\n%s_size:\n    .quad %s_data_end - %s_data\n' \
 	     "$$ident" "$$ident" "$$ident" "$$ident" >> $(BLOBS_DIR)/libhybris-core.so.S; \
 	 $(AS) -o $(BLOBS_DIR)/libhybris-core.so.o $(BLOBS_DIR)/libhybris-core.so.S; \
@@ -135,7 +134,7 @@ $(BLOBS_DIR)/.blobs_built: $(HYBRIS_CORE) | $(BLOBS_DIR)
 	@touch $@
 	@echo "=== Blob generation complete ==="
 
-# All blob .o files are created atomically by the .blobs_built recipe.
+# The .blobs_built recipe generates the blob objects before writing the sentinel.
 # This empty rule tells Make "these targets exist after .blobs_built runs."
 $(EMBED_BLOB_OBJS): $(BLOBS_DIR)/.blobs_built
 	@:

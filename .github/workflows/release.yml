@@ -1,6 +1,6 @@
 name: Release build
 
-# Builds the Linux .run installer and AppImage and publishes the release.
+# Builds the Linux .run installer, AppImage and Flatpak bundle and publishes the release.
 # Triggers automatically when a version tag (v*) is pushed, or manually via workflow_dispatch.
 on:
   push:
@@ -32,7 +32,7 @@ jobs:
           cache: npm
           cache-dependency-path: electron/package-lock.json
       - name: Build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential libcurl4-openssl-dev libssl-dev clang-15
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvlc-dev vlc zstd build-essential python3 libcurl4-openssl-dev libssl-dev libidn12 clang-15 appstream desktop-file-utils flatpak flatpak-builder
       # electron-builder rebuilds abstract-socket (optional dependency of dbus-next) against Electron
       # 43's V8 headers, which GCC 11 and 12 reject ("expected identifier before '__attribute__'");
       # V8 is written for Clang. Only C++ switches: the DRM library's C flags are GCC-specific with
@@ -52,8 +52,9 @@ jobs:
       - run: npm ci
         working-directory: electron
       - name: Set application version from tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
           echo "Setting application version to $TAG"
           npm --prefix electron version "$TAG" --no-git-tag-version --allow-same-version
       - name: Build the installer
@@ -77,6 +78,39 @@ jobs:
           f=$(ls electron/dist/Kapple-Music-*-x86_64.AppImage)
           scripts/repack-appimage.sh "$f" "$f.repacked"
           mv "$f.repacked" "$f"
+      - name: Build Flatpak
+        run: |
+          desktop-file-validate flatpak/io.github.Kapy2003.KappleMusic.desktop
+          appstreamcli validate --no-net flatpak/io.github.Kapy2003.KappleMusic.metainfo.xml
+          make flatpak-bundle
+      - name: Smoke-test the installed Flatpak
+        timeout-minutes: 3
+        env:
+          FLATPAK_APP_ID: io.github.Kapy2003.KappleMusic
+        run: |
+          flatpak install --user --noninteractive "dist/$FLATPAK_APP_ID.flatpak"
+          flatpak run --command=sh "$FLATPAK_APP_ID" -ec '
+            command -v kapple-music
+            command -v zypak-wrapper
+            resources=/app/lib/kapple-music/resources
+            export LD_LIBRARY_PATH="$resources/vlc:$resources/ffmpeg/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            export VLC_PLUGIN_PATH="$resources/vlc/plugins"
+            export PATH="$resources/ffmpeg/bin:$PATH"
+            "$resources/ffmpeg/bin/ffmpeg" -version
+            exec "$resources/engine" --api 20025
+          ' >"$RUNNER_TEMP/flatpak-engine.log" 2>&1 &
+          engine_pid=$!
+          trap 'flatpak kill "$FLATPAK_APP_ID" 2>/dev/null || true; kill "$engine_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl --silent --insecure --fail --max-time 2 https://127.0.0.1:20025/api/v1/drm/status &&
+               curl --silent --insecure --fail --max-time 2 https://127.0.0.1:20025/api/v1/vlc/time; then
+              exit 0
+            fi
+            kill -0 "$engine_pid" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/flatpak-engine.log"
+          exit 1
       - name: Publish release and upload packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,8 +143,8 @@ jobs:
           NOTES_ARG="--notes-file $NOTES_FILE"
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --title "$TAG" $NOTES_ARG
+            gh release create "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage dist/io.github.Kapy2003.KappleMusic.flatpak --title "$TAG" $NOTES_ARG
           else
             [ -s "$NOTES_FILE" ] && gh release edit "$TAG" --notes-file "$NOTES_FILE"
-            gh release upload "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage --clobber
+            gh release upload "$TAG" dist/kapple-music.run electron/dist/Kapple-Music-*-x86_64.AppImage dist/io.github.Kapy2003.KappleMusic.flatpak --clobber
           fi

@@ -21,11 +21,15 @@ export function isNewerVersion(remote, local) {
 
 /**
  * Detect how the app was packaged and launched:
+ * - 'flatpak': running in a Flatpak; release bundles are installed manually
  * - 'appimage': running from a portable .AppImage file
  * - 'installed': running an installed build (resources/BUILD_INFO present, e.g. ~/.local/lib/kapple-music)
  * - 'dev': running unpacked from git/source via electron .
  */
-export function detectInstallMode({ envAppImage = process.env.APPIMAGE, execPath = process.execPath } = {}) {
+export function detectInstallMode({ envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath } = {}) {
+    if (envFlatpakId) {
+        return { mode: 'flatpak', path: execPath };
+    }
     if (envAppImage) {
         return { mode: 'appimage', path: envAppImage };
     }
@@ -43,9 +47,12 @@ let _lastUpdateCheckMs = 0;
  * Check for newer releases via GitHub Releases API.
  * Throttled to once per 24 hours unless force = true.
  */
-export async function checkAppUpdate({ currentVersion, netFetch, force = false, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
+export async function checkAppUpdate({ currentVersion, netFetch, force = false, envFlatpakId = process.env.FLATPAK_ID, envAppImage = process.env.APPIMAGE, execPath = process.execPath }) {
+    const install = detectInstallMode({ envFlatpakId, envAppImage, execPath });
     const now = Date.now();
-    if (!force && _cachedUpdateInfo && (now - _lastUpdateCheckMs < 24 * 60 * 60 * 1000)) {
+    if (!force && _cachedUpdateInfo && _cachedUpdateInfo.currentVersion === currentVersion &&
+        _cachedUpdateInfo.installMode === install.mode &&
+        (now - _lastUpdateCheckMs < 24 * 60 * 60 * 1000)) {
         return _cachedUpdateInfo;
     }
     try {
@@ -59,23 +66,20 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const tag = data.tag_name || '';
-        const newer = isNewerVersion(tag, currentVersion);
-
-        const install = detectInstallMode({ envAppImage, execPath });
+        const isFlatpak = install.mode === 'flatpak';
+        const assets = Array.isArray(data.assets) ? data.assets : [];
+        const hasFlatpakBundle = isFlatpak && assets.some(a =>
+            a.name === `${envFlatpakId}.flatpak` && a.browser_download_url);
         let asset = null;
-        if (Array.isArray(data.assets)) {
-            if (install.mode === 'appimage') {
-                asset = data.assets.find(a => a.name?.endsWith('.AppImage'));
-            } else if (install.mode === 'installed') {
-                asset = data.assets.find(a => a.name?.endsWith('.run')) || data.assets.find(a => a.name?.endsWith('.AppImage'));
-            } else {
-                asset = data.assets.find(a => a.name?.endsWith('.run')) || data.assets.find(a => a.name?.endsWith('.AppImage'));
-            }
+        if (!isFlatpak) {
+            const appImage = assets.find(a => a.name?.endsWith('.AppImage'));
+            const installer = assets.find(a => a.name?.endsWith('.run'));
+            asset = install.mode === 'appimage' ? appImage : installer || appImage;
         }
 
         _lastUpdateCheckMs = now;
         _cachedUpdateInfo = {
-            hasUpdate: newer,
+            hasUpdate: isNewerVersion(tag, currentVersion) && (!isFlatpak || hasFlatpakBundle),
             currentVersion,
             latestVersion: tag.replace(/^v/, ''),
             releaseUrl: data.html_url || 'https://github.com/Kapy2003/Kapple_Music/releases/latest',
@@ -84,6 +88,7 @@ export async function checkAppUpdate({ currentVersion, netFetch, force = false, 
             assetUrl: asset?.browser_download_url || null,
             assetSize: asset?.size || 0,
             installMode: install.mode,
+            isFlatpak,
             isAppImage: install.mode === 'appimage',
             isInstalled: install.mode === 'installed',
             isDev: install.mode === 'dev',

@@ -24,6 +24,7 @@ import { createLinkSchemeManager } from './link-schemes.mjs';
 import { resolveThemeMode } from './theme-mode.mjs';
 import { BUILTIN_PRESETS, defaultPalette, migrateThemePrefs, sanitizePalette, sanitizePreset } from './theme-presets.mjs';
 import { writeFileAtomicSync, writeFileAtomic } from './atomic-write.mjs';
+import { clampPosition } from './mini-position.mjs';
 import { validBackstop, writeBackstop, clearCredentialsFlow } from './drm-signout.mjs';
 import { parseByteRange } from './range.mjs';
 import { shouldShowOffline, offlineHash } from './load-failure.mjs';
@@ -2913,12 +2914,25 @@ ipcMain.on('app:open-external', (_, url) => {
 
 // ── Mini player (compact always-on-top now-playing window) ────────────────────
 let miniWin = null;
+const MINI_SIZE = { width: 360, height: 150 };
+
+function savedMiniPosition() {
+    const pos = loadPrefs().miniPosition;
+    if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.y)) return {};
+    return clampPosition(pos, MINI_SIZE, screen.getDisplayMatching({ ...pos, ...MINI_SIZE }).workArea);
+}
+
+function saveMiniPosition() {
+    if (!miniWin || miniWin.isDestroyed()) return;
+    const [x, y] = miniWin.getPosition();
+    savePrefs({ ...loadPrefs(), miniPosition: { x, y } });
+}
 
 function createMiniPlayer() {
     if (miniWin && !miniWin.isDestroyed()) { miniWin.show(); miniWin.focus(); return; }
     miniWin = new BrowserWindow({
-        width: 360,
-        height: 150,
+        ...MINI_SIZE,
+        ...savedMiniPosition(),
         icon: _appIconPath,
         useContentSize: true,
         frame: false,
@@ -2969,6 +2983,7 @@ function createMiniPlayer() {
     };
     miniWin.once('ready-to-show', showMini);
     setTimeout(showMini, 1500);
+    miniWin.on('close', saveMiniPosition);
     miniWin.on('closed', () => { miniWin = null; restoreMainFromMini(); });
 }
 
@@ -3411,6 +3426,7 @@ function _storeFlushSync() {
 // allows the window to actually be destroyed.
 app.on('before-quit', (e) => {
     if (isQuitting) return; // prevent re-entry from the app.quit() we call below
+    saveMiniPosition(); // app.exit() below skips window close events
     e.preventDefault();
     isQuitting = true;
     // Ask the renderer to flush its in-memory resume state to IPC immediately.

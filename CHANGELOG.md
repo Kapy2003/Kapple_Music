@@ -18,6 +18,7 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 - **Hover Preloading**: hovering album and artist links no longer opens engine sessions that fail and block playback.
 - **History, Links and Resume**: these start reliably while another song is playing, and resume returns to the saved position in the list.
 - **Mini Player Volume**: shows the real level in AAC mode.
+- **Lyrics Timing**: both lyrics panels follow the exact audio position instead of a clock rounded to whole seconds, and adapt to the output device's delay, playback speed and seeks.
 - **Library Playlists**: their pages are recognised by the smart cache.
 
 ## [1.3.3] - 2026-12-29

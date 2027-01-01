@@ -29,6 +29,7 @@ import { PLAY_STATE, isLegalPlayTransition } from './engine/playstate.js';
 import { classifyVlcEnd } from './engine/vlc-end.js';
 import { avSyncAction } from './engine/av-sync.js';
 import { actualDurationSec, lengthDiffers, lengthAfterOverrun } from './engine/track-end.js';
+import { createLyricClock } from './engine/lyric-clock.js';
 import { playableFromHref, contextFromUrl, resolveStartId, sameContext, mirrorQueue } from './engine/play-context.js';
 import { createAccountSheet } from './engine/account-sheet.js';
 import { signOutFlow } from './engine/sign-out.js';
@@ -607,6 +608,40 @@ function _slUpdateHighlight(posMs) {
     }
 }
 
+// Where the sound is, for lyrics. MusicKit's own time is rounded to whole seconds, which put words up to half a
+// second early or late. The audio element's is exact, and Chromium already subtracts the output device's reported
+// delay (Bluetooth included) from it and follows its playback rate, so adding a delay here would count it twice.
+const _vlcLyricClock = createLyricClock();
+function _lyricPosMs() {
+    if (_activeMvControls) return _activeMvControls.currentTime * 1000;
+    const audio = getMKAudio();
+    if (_vlcMode && audio) return _vlcLyricClock(_vlcPosMs, performance.now(), !_vlcPaused && !_vlcSeekFrozen);
+    if (audio && _ourBlobUrl && Number.isFinite(audio.currentTime)) return audio.currentTime * 1000;
+    return (_mkInstance?.currentPlaybackTime || 0) * 1000;
+}
+
+// Apple's lyrics panel takes its time from MusicKit's playbackTimeDidChange, rounded as above and sent four times a
+// second. Give that one listener the exact position, more often. Every other listener is left alone.
+const APPLE_LYRICS_TICK_MS = 66;
+function _installAppleLyricsClock(mk) {
+    const panels = new Map(); // the panel's listener → its timer and the wrapper MusicKit holds
+    const add = mk.addEventListener, remove = mk.removeEventListener;
+    mk.addEventListener = function (name, fn, ...rest) {
+        if (name !== 'playbackTimeDidChange' || !/onPlaybackTimeChange$/.test(fn?.name ?? '')) return add.call(this, name, fn, ...rest);
+        const send = () => fn({ currentPlaybackTime: _lyricPosMs() / 1000 });
+        const timer = setInterval(() => { if (!document.hidden && !_isPausedNow()) send(); }, APPLE_LYRICS_TICK_MS);
+        panels.set(fn, { send, timer });
+        return add.call(this, name, send, ...rest);
+    };
+    mk.removeEventListener = function (name, fn, ...rest) {
+        const panel = name === 'playbackTimeDidChange' ? panels.get(fn) : null;
+        if (!panel) return remove.call(this, name, fn, ...rest);
+        clearInterval(panel.timer);
+        panels.delete(fn);
+        return remove.call(this, name, panel.send, ...rest);
+    };
+}
+
 function _slRAFLoop(ts) {
     _slRAFId = requestAnimationFrame(_slRAFLoop);
     if (!_slActive || !_slLines) return;
@@ -618,7 +653,7 @@ function _slRAFLoop(ts) {
     const minGapMs = _powerMode === 'full' ? 33 : 66;
     if (ts !== undefined && ts - _slLastPaint < minGapMs) return;
     _slLastPaint = ts ?? 0;
-    _slUpdateHighlight((_mkInstance?.currentPlaybackTime || 0) * 1000);
+    _slUpdateHighlight(_lyricPosMs());
 }
 
 async function _slInitForTrack(assetId) {
@@ -8325,6 +8360,7 @@ async function setup() {
     }, true);
 
     setupQueueHistory(mk); // async; fire-and-forget: loads history, then enables listener + inject
+    _installAppleLyricsClock(mk);
     _resumeSetup(mk);      // async; fire-and-forget: install save hooks + offer resume chip
     _discordSetup(mk);     // async; fire-and-forget: install Discord Rich Presence hooks
     _scrobbleSetup();      // async; fire-and-forget: load Last.fm + ListenBrainz status

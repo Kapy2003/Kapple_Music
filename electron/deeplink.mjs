@@ -17,34 +17,34 @@ export const OWN_SCHEME = 'kapple-music';
 //   kind 'radio'       an iTunes Radio link, opened on the Radio page
 //   kind 'unsupported' Apple Music registers it but a web client cannot act on it (a notice is shown)
 export const SCHEME_GROUPS = [
-    { id: 'music',   title: 'Apple Music links' },
-    { id: 'store',   title: 'iTunes Store and library links' },
-    { id: 'radio',   title: 'Radio' },
-    { id: 'other',   title: 'Registered by Apple Music but not playable in Kapple Music' },
-    { id: 'windows', title: 'Windows legacy aliases' },
+    { id: 'music',   title: 'Apple Music 链接' },
+    { id: 'store',   title: 'iTunes Store 与资料库链接' },
+    { id: 'radio',   title: '电台' },
+    { id: 'other',   title: '由 Apple Music 注册，但无法在 Kapple Music 中播放' },
+    { id: 'windows', title: 'Windows 旧版别名' },
 ];
 
 const APPLE_BASE = { daap: { kind: 'unsupported', reason: 'daap' }, itpc: { kind: 'unsupported', reason: 'podcast' }, itsradio: { kind: 'radio' } };
 const LEGACY_ALIASES = ['daap', 'itals', 'italss', 'itls', 'itlss', 'itms', 'itmss', 'itpc', 'itsradio', 'itvls', 'itvlss'];
 
 export const APPLE_SCHEMES = [
-    { scheme: 'music',       group: 'music', kind: 'link',  note: 'Includes the "Open in Music" button on music.apple.com' },
-    { scheme: 'musics',      group: 'music', kind: 'link',  note: 'Secure variant of music://' },
-    { scheme: 'itms',        group: 'music', kind: 'link',  note: 'Older Apple Music and iTunes Store links' },
-    { scheme: 'itmss',       group: 'music', kind: 'link',  note: 'Secure variant of itms://' },
-    { scheme: 'itunes',      group: 'music', kind: 'link',  note: 'iTunes links' },
-    { scheme: 'itals',       group: 'store', kind: 'link',  note: 'iTunes library link' },
-    { scheme: 'italss',      group: 'store', kind: 'link',  note: 'Secure variant of itals://' },
-    { scheme: 'itvls',       group: 'store', kind: 'link',  note: 'iTunes video link' },
-    { scheme: 'itvlss',      group: 'store', kind: 'link',  note: 'Secure variant of itvls://' },
-    { scheme: 'itsradio',    group: 'radio', kind: 'radio', note: 'iTunes Radio station links' },
-    { scheme: 'itunesradio', group: 'radio', kind: 'radio', note: 'iTunes Radio station links' },
-    { scheme: 'daap',        group: 'other', kind: 'unsupported', reason: 'daap', note: 'Shared iTunes libraries on your network (Kapple Music shows a notice)' },
-    { scheme: 'itpc',        group: 'other', kind: 'unsupported', reason: 'podcast', note: 'Podcast subscriptions (Kapple Music shows a notice)' },
+    { scheme: 'music',       group: 'music', kind: 'link',  note: '包括 music.apple.com 上的“在 Music 中打开”按钮' },
+    { scheme: 'musics',      group: 'music', kind: 'link',  note: 'music:// 的安全版本' },
+    { scheme: 'itms',        group: 'music', kind: 'link',  note: '旧版 Apple Music 和 iTunes Store 链接' },
+    { scheme: 'itmss',       group: 'music', kind: 'link',  note: 'itms:// 的安全版本' },
+    { scheme: 'itunes',      group: 'music', kind: 'link',  note: 'iTunes 链接' },
+    { scheme: 'itals',       group: 'store', kind: 'link',  note: 'iTunes 资料库链接' },
+    { scheme: 'italss',      group: 'store', kind: 'link',  note: 'itals:// 的安全版本' },
+    { scheme: 'itvls',       group: 'store', kind: 'link',  note: 'iTunes 视频链接' },
+    { scheme: 'itvlss',      group: 'store', kind: 'link',  note: 'itvls:// 的安全版本' },
+    { scheme: 'itsradio',    group: 'radio', kind: 'radio', note: 'iTunes Radio 电台链接' },
+    { scheme: 'itunesradio', group: 'radio', kind: 'radio', note: 'iTunes Radio 电台链接' },
+    { scheme: 'daap',        group: 'other', kind: 'unsupported', reason: 'daap', note: '网络上的共享 iTunes 资料库（Kapple Music 会给出提示）' },
+    { scheme: 'itpc',        group: 'other', kind: 'unsupported', reason: 'podcast', note: '播客订阅（Kapple Music 会给出提示）' },
     ...LEGACY_ALIASES.map(a => ({
         scheme: `itunes.assocprotocol.${a}`, group: 'windows', windowsOnly: true,
         kind: APPLE_BASE[a]?.kind ?? 'link', reason: APPLE_BASE[a]?.reason,
-        note: `Windows alias of ${a}://`,
+        note: `Windows 别名：${a}://`,
     })),
 ];
 

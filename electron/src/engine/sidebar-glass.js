@@ -28,8 +28,8 @@ export const cleanNavAlpha = (v) => hundredths(clampTo(GLASS.navAlpha, v));
 /** What the Sidebar opacity slider edits in a theme: its pref, range and default. */
 export function sidebarOpacityControl(mode) {
     return mode === 'accent'
-        ? { pref: 'themeNavBgAlpha', ...GLASS.navAlpha, clean: cleanNavAlpha, hint: 'How opaque the sidebar background is' }
-        : { pref: 'glassOpacity', ...GLASS.glassOpacity, clean: cleanGlassOpacity, hint: 'How strong the light veil over the sidebar blur is' };
+        ? { pref: 'themeNavBgAlpha', ...GLASS.navAlpha, clean: cleanNavAlpha, hint: '侧边栏背景的不透明度' }
+        : { pref: 'glassOpacity', ...GLASS.glassOpacity, clean: cleanGlassOpacity, hint: '侧边栏模糊上方的浅色蒙版强度' };
 }
 
 /** The sidebar opacity currently stored for a theme. */

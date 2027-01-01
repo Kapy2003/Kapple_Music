@@ -182,8 +182,8 @@ let isQuitting = false;
 // (Settings → Links), or as music.apple.com URLs passed on the command line. deeplink.mjs
 // turns them into either a play/open intent for the page or a music.apple.com page to load.
 const _UNSUPPORTED_LINK_TEXT = {
-    podcast: ['Podcast subscriptions are not supported', 'Kapple Music is an Apple Music client and cannot subscribe to podcast feeds (itpc:// links).'],
-    daap: ['Shared iTunes libraries are not supported', 'Kapple Music cannot connect to iTunes library shares (daap:// links).'],
+    podcast: ['不支持播客订阅', 'Kapple Music 是 Apple Music 客户端，无法订阅播客源（itpc:// 链接）。'],
+    daap: ['不支持共享 iTunes 资料库', 'Kapple Music 无法连接 iTunes 共享资料库（daap:// 链接）。'],
 };
 
 function _dispatchDeepLink(raw) {
@@ -200,7 +200,7 @@ function _dispatchDeepLink(raw) {
     } else if (link.kind === 'navigate') {
         if (win && _navigationAllowed(link.url)) win.loadURL(link.url);
     } else if (link.kind === 'unsupported') {
-        const [title, detail] = _UNSUPPORTED_LINK_TEXT[link.reason] || ['This link is not supported', `Kapple Music cannot open ${link.scheme}:// links.`];
+        const [title, detail] = _UNSUPPORTED_LINK_TEXT[link.reason] || ['不支持此链接', `Kapple Music 无法打开 ${link.scheme}:// 链接。`];
         dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, { type: 'info', title: 'Kapple Music', message: title, detail });
     }
 }
@@ -355,7 +355,7 @@ const engineLifecycle = createEngineLifecycle({
     isQuitting: () => isQuitting,
     prepare: async () => {
         if (!existsSync(ENGINE_BIN)) {
-            throw new Error(`Engine binary not found at ${ENGINE_BIN}`);
+            throw new Error(`未找到引擎程序：${ENGINE_BIN}`);
         }
         const drmFilesDir = drmFilesDirPath();
         // Only an orphan of this exact engine (binary, data directory, port) is recovered, and
@@ -372,7 +372,7 @@ const engineLifecycle = createEngineLifecycle({
         }
         if (isQuitting) return;
         if (!portFree) {
-            throw new Error(`Engine port ${ENGINE_PORT} is already in use. Close the other player or service and restart Kapple Music.`);
+            throw new Error(`引擎端口 ${ENGINE_PORT} 已被占用。请关闭其他播放器或服务，然后重启 Kapple Music。`);
         }
         ensureEngineConfig();
     },
@@ -401,8 +401,8 @@ const engineLifecycle = createEngineLifecycle({
         console.error('[Kapple Music] Engine startup failed:', error.message);
         if (!isQuitting) {
             dialog.showErrorBox(
-                'Playback Engine Could Not Start',
-                `The playback engine could not be started: ${error.message}\n\n` +
+                '播放引擎无法启动',
+                `无法启动播放引擎：${error.message}\n\n` +
                 (app.isPackaged ? '' : 'If running in development, please compile the engine first:\n  npm run build:drm && npm run build:go\n(or run: bash build.sh)\n')
             );
         }
@@ -1769,7 +1769,7 @@ ipcMain.handle('store:delete', async (_, key) => {
 });
 ipcMain.handle('dialog:choose-download-dir', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-        title: 'Choose Download Folder',
+        title: '选择下载文件夹',
         properties: ['openDirectory', 'createDirectory'],
     });
     if (!canceled && filePaths[0]) {
@@ -2120,8 +2120,8 @@ ipcMain.handle('theme:reset-palette', async () => {
 
 ipcMain.handle('theme:import-css', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-        title: 'Import Custom CSS',
-        filters: [{ name: 'CSS files', extensions: ['css'] }],
+        title: '导入自定义 CSS',
+        filters: [{ name: 'CSS 文件', extensions: ['css'] }],
         properties: ['openFile'],
     });
     if (canceled || !filePaths.length) return null;
@@ -2175,7 +2175,7 @@ ipcMain.handle('theme:export-preset', async (_, name) => {
 
 ipcMain.handle('theme:import-preset', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-        title: 'Import Theme Preset',
+        title: '导入主题预设',
         filters: [{ name: 'JSON', extensions: ['json'] }],
         properties: ['openFile'],
     });
@@ -2198,9 +2198,9 @@ ipcMain.handle('eq:save-file', async (_, arg) => {
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
         defaultPath: _safeName(path.basename(String(filename || 'eq.txt'))),
         filters: [
-            { name: 'EqualizerAPO config', extensions: ['txt'] },
+            { name: 'EqualizerAPO 配置', extensions: ['txt'] },
             { name: 'JSON', extensions: ['json'] },
-            { name: 'All files', extensions: ['*'] },
+            { name: '所有文件', extensions: ['*'] },
         ],
     });
     if (canceled || !filePath) return false;
@@ -2217,7 +2217,7 @@ ipcMain.handle('eq:open-file', async (_, arg) => {
         properties: ['openFile'],
         filters: okFilters ? filters : [
             { name: 'EqualizerAPO / text / JSON', extensions: ['txt', 'json', 'csv'] },
-            { name: 'All files', extensions: ['*'] },
+            { name: '所有文件', extensions: ['*'] },
         ],
     });
     if (canceled || !filePaths.length) return null;
@@ -2624,7 +2624,7 @@ ipcMain.on('discord:update', (_, data) => {
     // "Open in Apple Music" button — opens the song/MV page in the user's browser.
     // Buttons are visible to everyone viewing the user's profile except the user themselves.
     if (data.appleUrl) {
-        activity.buttons = [{ label: data.isVideo ? 'Open Music Video' : 'Open in Apple Music', url: data.appleUrl }];
+        activity.buttons = [{ label: data.isVideo ? '打开音乐视频' : '在 Apple Music 中打开', url: data.appleUrl }];
     }
     _discordPendingActivity = activity;
     if (!_discordSocket && !_discordConnecting) _discordConnect();
@@ -2760,7 +2760,7 @@ function openLastfmAuthWindow(url) {
     _lastfmAuthWin = new BrowserWindow({
         width: 480, height: 760, show: false,
         backgroundColor: '#1c1c1e',           // dark ground painted before first frame
-        title: 'Last.fm — Authorize Kapple Music',
+        title: 'Last.fm — 授权 Kapple Music',
         parent: win, autoHideMenuBar: true,
         webPreferences: {
             contextIsolation: true, nodeIntegration: false, sandbox: _hasSandbox,
@@ -2932,7 +2932,7 @@ function createMiniPlayer() {
         fullscreenable: false,
         skipTaskbar: true,
         alwaysOnTop: true,
-        title: 'Kapple Music — Mini Player',
+        title: 'Kapple Music — 迷你播放器',
         webPreferences: {
             preload: path.join(__dirname, 'miniplayer-preload.cjs'),
             contextIsolation: true,
@@ -3019,25 +3019,25 @@ function createTray() {
     };
 
     const buildTrayMenu = () => Menu.buildFromTemplate([
-        { label: 'Show/Hide Window', click: toggleWindow },
+        { label: '显示/隐藏窗口', click: toggleWindow },
         {
-            label: 'Maximise/Restore',
+            label: '最大化/还原',
             click: () => {
                 if (!win || win.isDestroyed()) return;
                 if (win.isMaximized()) win.unmaximize(); else win.maximize();
             },
         },
         { type: 'separator' },
-        { label: 'Play/Pause', click: () => sendPlayback('playpause') },
-        { label: 'Next', click: () => sendPlayback('next') },
-        { label: 'Previous', click: () => sendPlayback('previous') },
+        { label: '播放/暂停', click: () => sendPlayback('playpause') },
+        { label: '下一首', click: () => sendPlayback('next') },
+        { label: '上一首', click: () => sendPlayback('previous') },
         { type: 'separator' },
-        { label: (miniWin && !miniWin.isDestroyed()) ? 'Hide Mini Player' : 'Mini Player', click: toggleMiniPlayer },
+        { label: (miniWin && !miniWin.isDestroyed()) ? '隐藏迷你播放器' : '迷你播放器', click: toggleMiniPlayer },
         { type: 'separator' },
         {
             label: _updaterState.status === 'ready'
-                ? `Restart to Apply Update (v${_updaterState.readyUpdate.version})`
-                : 'Check for Updates…',
+                ? `重启以应用更新（v${_updaterState.readyUpdate.version}）`
+                : '检查更新…',
             click: async () => {
                 if (_updaterState.status === 'ready') {
                     applyUpdate();
@@ -3049,17 +3049,17 @@ function createTray() {
                 } else if (st?.status === 'downloading') {
                     dialog.showMessageBox(win, {
                         type: 'info',
-                        title: 'Downloading Update',
-                        message: `Kapple Music v${st.info?.latestVersion} is downloading in the background (${st.percent || 0}%).`,
+                        title: '正在下载更新',
+                        message: `Kapple Music v${st.info?.latestVersion} 正在后台下载（${st.percent || 0}%）。`,
                     });
                 } else if (st?.info?.hasUpdate) {
                     const { response } = await dialog.showMessageBox(win, {
                         type: 'question',
-                        buttons: ['Update', 'Not Now'],
+                        buttons: ['更新', '暂不更新'],
                         defaultId: 0,
                         cancelId: 1,
-                        title: 'Update Available',
-                        message: `Kapple Music v${st.info.latestVersion} is available. Do you want to update now?`,
+                        title: '有可用更新',
+                        message: `Kapple Music v${st.info.latestVersion} 已发布。是否立即更新？`,
                     });
                     if (response === 0) {
                         const dl = await startBackgroundUpdate(win, false, { download: true });
@@ -3068,14 +3068,14 @@ function createTray() {
                 } else {
                     dialog.showMessageBox(win, {
                         type: 'info',
-                        title: 'Up to Date',
-                        message: `Kapple Music v${app.getVersion()} is the latest version.`,
+                        title: '已是最新版本',
+                        message: `Kapple Music v${app.getVersion()} 已是最新版本。`,
                     });
                 }
             },
         },
         {
-            label: 'Restart App',
+            label: '重启应用',
             click: async () => {
                 // Clear the resume state so a deliberate restart starts fresh,
                 // not with a "resume from X" chip confusingly appearing on boot.
@@ -3088,7 +3088,7 @@ function createTray() {
                 app.relaunch(); app.quit();
             },
         },
-        { label: 'Exit', click: () => app.quit() },
+        { label: '退出', click: () => app.quit() },
     ]);
 
     tray.setContextMenu(buildTrayMenu());

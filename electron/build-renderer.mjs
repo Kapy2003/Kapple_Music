@@ -11,6 +11,7 @@ async function run() {
         outfile: path.join(electronDir, 'engine-bundle.js'),
         bundle: true,
         format: 'iife',
+        charset: 'utf8',
         logLevel: 'warning',
     });
 
@@ -20,6 +21,7 @@ async function run() {
         bundle: true,
         format: 'iife',
         globalName: '_kappleSSEMod',
+        charset: 'utf8',
         logLevel: 'warning',
     });
 
@@ -28,6 +30,7 @@ async function run() {
         outfile: path.join(electronDir, 'smart-cache-bundle.js'),
         bundle: true,
         format: 'iife',
+        charset: 'utf8',
         logLevel: 'warning',
     });
 

@@ -3,9 +3,9 @@
 // failed), and turn the outcome into what Settings shows.
 
 export const SIGN_OUT_TEXT = {
-    marker: "Couldn't sign out: the engine isn't responding and the sign-out couldn't be recorded. Try again.",
-    credentials: "Signed out of the engine, but the saved sign-in couldn't be removed. Try again.",
-    durability: 'Signed out. If Kapple Music is still signed in after a restart, sign out again.',
+    marker: "无法退出登录：引擎没有响应，退出操作也未能记录。请重试。",
+    credentials: "已退出引擎登录，但无法移除已保存的登录信息。请重试。",
+    durability: '已退出登录。如果重启后 Kapple Music 仍处于登录状态，请再次退出登录。',
 };
 
 // Above the engine's bounded sign-out (45 s route + 2 s exit): when this gives up,

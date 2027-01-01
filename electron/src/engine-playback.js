@@ -29,6 +29,8 @@ import { PLAY_STATE, isLegalPlayTransition } from './engine/playstate.js';
 import { classifyVlcEnd } from './engine/vlc-end.js';
 import { avSyncAction } from './engine/av-sync.js';
 import { actualDurationSec, lengthDiffers, lengthAfterOverrun } from './engine/track-end.js';
+import { createLyricClock } from './engine/lyric-clock.js';
+import { playableFromHref, contextFromUrl, resolveStartId, sameContext, mirrorQueue } from './engine/play-context.js';
 import { createAccountSheet } from './engine/account-sheet.js';
 import { signOutFlow } from './engine/sign-out.js';
 
@@ -353,6 +355,9 @@ let _directPlayPromise  = null;           // in-flight _triggerDirectPlay promis
 // _kappleNext lives inside setup() (it closes over mk and _mkOrigSkipToNext), but the VLC,
 // MV and MSE ended-handlers are top-level and can't see it. setup() publishes it here.
 let _kappleNextRef         = null;           // set by setup(); null until MusicKit is ready
+let _ownedPlayRef          = null;           // set by setup(); (ids, startId, label) → plays a track list from startId
+let _ownedContextRef       = null;           // set by setup(); ({kind,id}, startId, label) → same, for a catalog album/playlist
+let _ownedResumeRef        = null;           // set by setup(); (ci, ii) → plays a restored session position
 let _kapplePrevRef         = null;           // set by setup(); null until MusicKit is ready
 
 // The music.apple.com origin's HTMLMediaElement.prototype.play is gated by Chromium's
@@ -603,6 +608,40 @@ function _slUpdateHighlight(posMs) {
     }
 }
 
+// Where the sound is, for lyrics. MusicKit's own time is rounded to whole seconds, which put words up to half a
+// second early or late. The audio element's is exact, and Chromium already subtracts the output device's reported
+// delay (Bluetooth included) from it and follows its playback rate, so adding a delay here would count it twice.
+const _vlcLyricClock = createLyricClock();
+function _lyricPosMs() {
+    if (_activeMvControls) return _activeMvControls.currentTime * 1000;
+    const audio = getMKAudio();
+    if (_vlcMode && audio) return _vlcLyricClock(_vlcPosMs, performance.now(), !_vlcPaused && !_vlcSeekFrozen);
+    if (audio && _ourBlobUrl && Number.isFinite(audio.currentTime)) return audio.currentTime * 1000;
+    return (_mkInstance?.currentPlaybackTime || 0) * 1000;
+}
+
+// Apple's lyrics panel takes its time from MusicKit's playbackTimeDidChange, rounded as above and sent four times a
+// second. Give that one listener the exact position, more often. Every other listener is left alone.
+const APPLE_LYRICS_TICK_MS = 66;
+function _installAppleLyricsClock(mk) {
+    const panels = new Map(); // the panel's listener → its timer and the wrapper MusicKit holds
+    const add = mk.addEventListener, remove = mk.removeEventListener;
+    mk.addEventListener = function (name, fn, ...rest) {
+        if (name !== 'playbackTimeDidChange' || !/onPlaybackTimeChange$/.test(fn?.name ?? '')) return add.call(this, name, fn, ...rest);
+        const send = () => fn({ currentPlaybackTime: _lyricPosMs() / 1000 });
+        const timer = setInterval(() => { if (!document.hidden && !_isPausedNow()) send(); }, APPLE_LYRICS_TICK_MS);
+        panels.set(fn, { send, timer });
+        return add.call(this, name, send, ...rest);
+    };
+    mk.removeEventListener = function (name, fn, ...rest) {
+        const panel = name === 'playbackTimeDidChange' ? panels.get(fn) : null;
+        if (!panel) return remove.call(this, name, fn, ...rest);
+        clearInterval(panel.timer);
+        panels.delete(fn);
+        return remove.call(this, name, panel.send, ...rest);
+    };
+}
+
 function _slRAFLoop(ts) {
     _slRAFId = requestAnimationFrame(_slRAFLoop);
     if (!_slActive || !_slLines) return;
@@ -614,7 +653,7 @@ function _slRAFLoop(ts) {
     const minGapMs = _powerMode === 'full' ? 33 : 66;
     if (ts !== undefined && ts - _slLastPaint < minGapMs) return;
     _slLastPaint = ts ?? 0;
-    _slUpdateHighlight((_mkInstance?.currentPlaybackTime || 0) * 1000);
+    _slUpdateHighlight(_lyricPosMs());
 }
 
 async function _slInitForTrack(assetId) {
@@ -3878,6 +3917,8 @@ function _vlcUpdatePosition(posMs, state, mkAudio) {
         if (_mkInstance) bridgeDuration(_mkInstance, _durationSec);
     }
     if (_vlcPosMs !== prevPos) mkAudio.dispatchEvent(new Event('timeupdate'));
+    // Seeking back out of the tail after its fade-out.
+    if (_vlcXfDone && _vlcPosMs < prevPos - 1500 && _xfRestore(mkAudio)) _vlcXfDone = false;
     if (!_vlcXfDone && _durationSec > 0 && _vlcPosMs > 0 && !_vlcPaused && !_vlcSeekFrozen) {
         if (_xfTailFade(mkAudio, _durationSec - _vlcPosMs / 1000, _sessionId) === 'done') _vlcXfDone = true;
     }
@@ -4210,12 +4251,11 @@ function _installHoverPrewarm() {
                 }
                 // href on an anchor containing a numeric song/MV ID
                 if (el.tagName === 'A' && el.href) {
-                    const m = el.href.match(/\/(\d{7,12})(?:[/?#]|$)/);
-                    if (m && m[1] !== _currentAssetId) {
-                        const isMV = el.href.includes('/music-video/');
-                        prewarmSoon(m[1], isMV);
-                        return;
-                    }
+                    // Songs and videos only. An album cover's ID is not a song: opening it fails, and three
+                    // failures in a row make the engine refuse every session for a while.
+                    const target = playableFromHref(el.href);
+                    if (target && target.id !== _currentAssetId) prewarmSoon(target.id, target.video);
+                    return;
                 }
                 el = el.parentElement;
             }
@@ -4688,8 +4728,19 @@ async function _setupMSEPath(mkAudio, sess, mk, ctrl, t0) {
         }
     };
     mkAudio.addEventListener('timeupdate', onGaplessTick);
-    ctrl.signal.addEventListener('abort',
-        () => mkAudio.removeEventListener('timeupdate', onGaplessTick), { once: true });
+    // The tail fade starts over if playback comes back to it.
+    const onXfInterrupt = () => {
+        if (mkAudio.ended || !_xfRestore(mkAudio)) return;
+        _xfFadedOut = false;
+        mkAudio.addEventListener('timeupdate', onGaplessTick);
+    };
+    mkAudio.addEventListener('pause', onXfInterrupt);
+    mkAudio.addEventListener('seeking', onXfInterrupt);
+    ctrl.signal.addEventListener('abort', () => {
+        mkAudio.removeEventListener('timeupdate', onGaplessTick);
+        mkAudio.removeEventListener('pause', onXfInterrupt);
+        mkAudio.removeEventListener('seeking', onXfInterrupt);
+    }, { once: true });
 
     const onSeeking = () => {
         if (ctrl.signal.aborted) return;
@@ -4997,7 +5048,7 @@ async function _triggerDirectPlay(adamId, mk) {
                 const pendingId = pendingItem?.playParams?.catalogId
                     ?? pendingItem?.attributes?.playParams?.catalogId
                     ?? pendingItem?.id;
-                if (pendingId === adamId) handleTrackChange(pendingItem);
+                if (pendingId === adamId) handleTrackChange(mk);
             }
             return;
         }
@@ -5221,6 +5272,7 @@ async function handleTrackChange(mk) {
         }
 
     } catch (err) {
+        if (genStale(myGen)) return; // the audio element and state belong to a newer track now
         if (!_abortCtrl?.signal.aborted) {
             const mk2 = window.MusicKit?.getInstance?.();
             console.error('[Kapple Music Engine] Playback error:', err,
@@ -5426,21 +5478,19 @@ async function _resumePlay(mk, saved) {
         // Rebuild MusicKit's internal queue model first so next/prev work immediately
         // and the NPIDF sync recognizes the restored container.
         const containers = Array.isArray(saved.containers) ? saved.containers : [];
-        const flatIds = containers.flatMap(c => (c.items || []).slice());
         if (containers.length) {
             _sessionContainers   = containers.map(c => ({ items: (c.items || []).slice() }));
             _sessionContainerIdx = Math.max(0, Math.min(saved.containerIdx ?? 0, _sessionContainers.length - 1));
-            _sessionItemIdx      = saved.itemIdx ?? 0;
+            const items = _sessionContainers[_sessionContainerIdx].items;
+            // The saved position, checked against the saved track: a list can hold a song twice.
+            _sessionItemIdx      = items[saved.itemIdx] === saved.adamId ? saved.itemIdx : items.indexOf(saved.adamId);
         }
         // Restore playback modes before building the queue.
         if (typeof saved.shuffle === 'boolean') { try { mk.shuffleMode = saved.shuffle ? 1 : 0; } catch (_) {} }
         if (Number.isFinite(saved.repeat))      { try { mk.repeatMode  = saved.repeat; } catch (_) {} }
 
-        const targetIdx = flatIds.indexOf(saved.adamId);
-        if (flatIds.length && targetIdx >= 0) {
-            // Full-session restore: rebuild the whole queue and jump to the track.
-            await mk.setQueue({ songs: flatIds });
-            await mk.changeToMediaAtIndex(targetIdx);
+        if (containers.length && _sessionItemIdx >= 0) {
+            await _ownedResumeRef(_sessionContainerIdx, _sessionItemIdx);
         } else {
             // Fallback (legacy v1 snapshot or empty queue): just the last track.
             await mk.setQueue({ song: saved.adamId });
@@ -5516,20 +5566,21 @@ async function _deepLinkOpen(mk, intent) {
     try {
         switch (type) {
             case 'song':
-                await mk.setQueue({ song: id });
-                await mk.play();
+                await _ownedPlayRef([id], id, 'link');
                 break;
             case 'album':
+                if (await _ownedContextRef({ kind: 'albums', id }, null, 'link')) break;
                 await mk.setQueue({ album: id });
                 await mk.play();
                 break;
             case 'playlist':
+                if (await _ownedContextRef({ kind: 'playlists', id }, null, 'link')) break;
                 await mk.setQueue({ playlist: id });
                 await mk.play();
                 break;
             case 'music-video':
-                await mk.setQueue({ musicVideo: id });
-                await mk.play();
+                _itemTypes.set(id, 'music-videos');
+                await _ownedPlayRef([id], id, 'link');
                 break;
             case 'artist':
                 // Artist pages aren't directly queueable; push to the web player's router.
@@ -5854,6 +5905,17 @@ function _xfRecompute() {
 
 function _xfCancel() { if (_xfTimer) { clearInterval(_xfTimer); _xfTimer = null; } _xfRamping = false; }
 
+// Undo a fade that the user interrupted (pause or seek), which would otherwise leave the track at
+// whatever level the ramp had reached, down to silence. Returns true when there was one.
+function _xfRestore(audio) {
+    if (!_xfRamping && !_xfFadedZero && !(_vlcMode && _xfVlcGain < 1)) return false;
+    _xfCancel();
+    _xfFadedZero = false;
+    if (_vlcMode) { _xfVlcGain = 1; _scVlcReapply?.(); }
+    else if (audio && _xfBaseVol != null) { try { audio.volume = _xfBaseVol; } catch (_) {} }
+    return true;
+}
+
 function _xfTrackUserVolume(audio) {
     // volumechange fires asynchronously after the final ramp tick clears _xfRamping.
     if (_xfRamping || (_xfFadedZero && audio.volume === 0)) return;
@@ -6103,11 +6165,14 @@ async function _xfSetup() {
     try {
         const prefs = await window.kappleBridge?.getPrefs();
         const v = Number(prefs?.['crossfade-sec']);
-        if (Number.isFinite(v) && v >= 0) _crossfadeManual = Math.min(12, v);
+        const savedSec = prefs?.['crossfade-sec'] != null && Number.isFinite(v) && v >= 0;
+        if (savedSec) _crossfadeManual = Math.min(12, v);
         // Mode: explicit pref wins; else infer from a legacy manual-seconds value.
         const m = prefs?.['crossfade-mode'];
         _crossfadeMode = (m === 'off' || m === 'auto' || m === 'adaptive' || m === 'manual') ? m
-                       : (_crossfadeManual > 0 ? 'manual' : 'off');
+                       // Only a saved value counts: the built-in 6 s turned crossfade on for everyone
+                       // who never touched it, while Settings showed Off.
+                       : (savedSec && v > 0 ? 'manual' : 'off');
         _xfRecompute();
         if (prefs?.['xf-preserve-gapless'] === false) _xfPreserveGapless = false;
         if (prefs?.['xf-station'] === false) _xfStationEnabled = false;
@@ -6522,7 +6587,8 @@ async function setupQueueHistory(mk) {
     window._kappleHistClear = _histClear;
     window._kappleHistPlay  = (catalogId) => {
         if (!catalogId) return;
-        mk.setQueue({ song: catalogId }).then(() => mk.play()).catch(() => {});
+        // MusicKit's own setQueue hangs while the previous track's stream is attached.
+        _ownedPlayRef?.([String(catalogId)], String(catalogId), 'history');
     };
 
     // Load history-enabled pref and history from encrypted store before first render.
@@ -6891,9 +6957,11 @@ async function setup() {
     // _kappleAdvancing prevents concurrent invocations from double-advancing.
     // The nowPlayingItemDidChange listener resets it once a change is confirmed.
 
+    const MAX_QUEUE_SONGS = 250;    // songs sent to MusicKit in one setQueue
     let _kappleAdvancing = false;
     let _kappleAdvancingTimer = null;
     let _kappleGotoTarget = null;   // queue index we're transitioning TO (set by _kappleGoto)
+    let _gotoSeq = 0;               // newest _kappleGoto call; an older one stops at its next await
     let _kappleGotoTargetId = null; // catalog ID of the target track — fallback for stale queue.items
 
     function _clearAdvancing() {
@@ -6901,13 +6969,35 @@ async function setup() {
         // NOTE: do NOT clear _kappleGotoTarget here. It stays set until the target
         // track's NPIDF fires (or the 6s timeout), so the NPIDF filter can still
         // block spurious events for the old track after the null NPIDF clears _kappleAdvancing.
-        clearTimeout(_kappleAdvancingTimer);
-        _kappleAdvancingTimer = null;
+        // For the same reason the 6s timer keeps running: cancelling it here left the filter armed
+        // for good when the target never arrived, and every later track change was dropped.
     }
 
-    // Navigate to container ci, item ii within that container.
-    async function _kappleGoto(ci, ii) {
-        if (_kappleAdvancing) { console.log('[Kapple Music] _kappleGoto busy, ignoring ci=', ci, 'ii=', ii); return; }
+    // Put back the MusicKit methods a click handler wrapped. _kappleGoto calls them itself and
+    // must reach MusicKit, not a wrapper that would route the call back here.
+    function _restoreMkApi() {
+        if (_savedAacApiRestore) { _savedAacApiRestore(); _savedAacApiRestore = null; }
+        if (_mkApiSaved) {
+            mk.play = _mkApiSaved.play; mk.setQueue = _mkApiSaved.setQueue;
+            mk.changeToMediaAtIndex = _mkApiSaved.changeToMediaAtIndex; _mkApiSaved = null;
+        }
+        if (typeof _savedGateTracingCleanup === 'function') { _savedGateTracingCleanup(); _savedGateTracingCleanup = null; }
+        if (_externalPlayGateTimer) { clearTimeout(_externalPlayGateTimer); _externalPlayGateTimer = null; }
+    }
+
+    // Navigate to container ci, item ii within that container. `supersede` is for something the
+    // user asked for: the newest request wins over one still in progress. Automatic advances are
+    // dropped instead, so a track end during a change cannot skip a song.
+    async function _kappleGoto(ci, ii, { supersede = false } = {}) {
+        if (_kappleAdvancing && !supersede) { console.log('[Kapple Music] _kappleGoto busy, ignoring ci=', ci, 'ii=', ii); return; }
+        const mySeq = ++_gotoSeq;
+        const superseded = () => mySeq !== _gotoSeq;
+        clearTimeout(_kappleAdvancingTimer);
+        _restoreMkApi();
+        // The track being opened or streamed is no longer wanted. Left running, it finished loading
+        // and played under (or instead of) the one that was asked for.
+        _generation++;
+        _pipeCtrl?.abort();
         _kappleAdvancing = true;
         _kappleTransitioning = true;
         _kappleLastGotoMs = performance.now(); // open 1s suppression window for error dialog
@@ -6984,73 +7074,92 @@ async function setup() {
         // in same playlist" error on subsequent skips. Only rebuild with setQueue when the
         // target track is not yet in MK's queue (cross-container/cross-playlist jump).
         const mkCurrentItems = mk.queue?.items ?? [];
-        const mkDirectIdx = targetSongId
-            ? mkCurrentItems.findIndex(it => _extractItemId(it) === targetSongId)
-            : -1;
+        const mkDirectIdx = !targetSongId ? -1
+            // The same slot first: a playlist can hold the same song twice.
+            : _extractItemId(mkCurrentItems[ii]) === targetSongId ? ii
+                : mkCurrentItems.findIndex(it => _extractItemId(it) === targetSongId);
 
         // Music videos must always go through setQueue({musicVideo}) + ctmi(0) even when
         // the item is already in MK's queue. If MK is already at that position, ctmi alone
         // is a no-op and nowPlayingItemDidChange never fires, leaving the player stuck.
         const targetIsVideo = _isVideoId(targetSongId);
-        if (mkDirectIdx >= 0 && !targetIsVideo) {
-            _kappleGotoTarget = mkDirectIdx;
-            _kappleGotoTargetId = targetSongId ?? null;
-            await mk.changeToMediaAtIndex(mkDirectIdx).catch(() => {});
-        } else {
-            const allIds = _sessionFlatIds();
-            if (!allIds.length) {
-                clearTimeout(_kappleAdvancingTimer);
-                _clearAdvancing();
-                _kappleGotoTarget = null;
-                _kappleGotoTargetId = null;
-                _kappleInGotoTransition = false;
-                _allowCDNTransition = false;
-                _kappleTransitioning = false;
-                _kappleNavInternal = false;
-                _kapplePendingCI = -1;
-                _kapplePendingII = -1;
-                return;
+        // Two ways MusicKit fails to announce the target: it was already there (repeat-one, or the same
+        // song picked again), or interrupting a track that was still loading stopped it altogether.
+        const arrivalCheck = (waits) => setTimeout(() => {
+            if (superseded() || _kappleGotoTarget === null) return;
+            const PS = window.MusicKit?.PlaybackStates ?? {};
+            if (mk.nowPlayingItem && _extractItemId(mk.nowPlayingItem) === _kappleGotoTargetId) { _onNowPlayingChange(); return; }
+            if ([PS.none, PS.stopped, PS.ended, PS.completed].includes(mk.playbackState)) {
+                const at = (mk.queue?.items ?? []).findIndex(it => _extractItemId(it) === _kappleGotoTargetId);
+                if (at >= 0) {
+                    console.log('[Kapple Music] _kappleGoto: MusicKit stopped short of the target, asking again');
+                    _kappleGotoTarget = at;
+                    _allowCDNTransition = true;
+                    mk.changeToMediaAtIndex(at).catch(() => {});
+                }
             }
-            // {songs:[...]} can only carry catalog songs. A music-video ID sent that way
-            // is not a valid song and the whole setQueue fails, so when the session list
-            // contains one we set the queue to just the target under its own descriptor
-            // key. Context is not lost for long: the NPIDF sync folds MK's live queue
-            // back into the active container on the next track load.
-            // A song target does not need the single-item fallback: drop the videos from the
-            // list and queue the songs normally. Using a bare {song:id} descriptor let MK
-            // append the whole album and jump to its first track, so clicking track 6 of an
-            // album played track 1 whenever a music video had been played earlier.
-            const songIds = targetIsVideo ? allIds : allIds.filter(id => !_isVideoId(id));
-            const songIdx = targetIsVideo ? -1 : songIds.indexOf(targetSongId);
-            if (targetIsVideo) {
-                const desc = { musicVideo: targetSongId };
-                console.log('[Kapple Music] _kappleGoto mixed/MV session — targeted setQueue ' + JSON.stringify(desc));
+            if (waits.length) arrivalCheck(waits);
+        }, waits.shift());
+        arrivalCheck([500, 700, 1300, 2000]);
+        let queued = true;
+        if (!targetSongId) {
+            queued = false;
+        } else if (mkDirectIdx >= 0 && !targetIsVideo) {
+            _kappleGotoTarget = mkDirectIdx;
+            _kappleGotoTargetId = targetSongId;
+            await mk.changeToMediaAtIndex(mkDirectIdx).catch(() => {});
+        } else if (targetIsVideo) {
+            // {songs:[...]} can only carry catalog songs, so a video is queued on its own. The
+            // session list still knows what comes next.
+            _kappleGotoTarget = 0;
+            _kappleGotoTargetId = targetSongId;
+            queued = await mk.setQueue({ musicVideo: targetSongId }).then(() => true, () => false);
+            if (superseded()) return;
+            if (queued) await mk.changeToMediaAtIndex(0).catch(() => {});
+        } else {
+            // Queue this container's songs only. Sending every container made MusicKit's queue, and
+            // through it the active container, a mix of everything played since launch.
+            // A long list is windowed; _kappleGoto rebuilds when it moves past the window.
+            const all = _sessionContainers[ci].items.map((id, i) => ({ id, i })).filter(x => !_isVideoId(x.id));
+            const at = all.findIndex(x => x.i === ii);
+            const from = all.length > MAX_QUEUE_SONGS ? Math.max(0, Math.min(at - 50, all.length - MAX_QUEUE_SONGS)) : 0;
+            const songs = all.slice(from, from + MAX_QUEUE_SONGS).map(x => x.id);
+            _kappleGotoTarget = at - from;
+            _kappleGotoTargetId = targetSongId;
+            const startWith = mk.shuffleMode === 1 ? { id: targetSongId } : at - from;
+            queued = await mk.setQueue({ songs, startWith }).then(() => true, () => false);
+            if (superseded()) return;
+            if (!queued) {
+                // One unavailable song fails the whole list. Play the song that was asked for.
+                console.warn('[Kapple Music] _kappleGoto: queueing the list failed, playing only', targetSongId);
                 _kappleGotoTarget = 0;
-                _kappleGotoTargetId = targetSongId ?? null;
-                await mk.setQueue(desc).catch(() => {});
-                await mk.changeToMediaAtIndex(0).catch(() => {});
-            } else if (songIdx >= 0 && songIds.length !== allIds.length) {
-                console.log('[Kapple Music] _kappleGoto mixed session — songs only, idx=' + songIdx + ' of ' + songIds.length);
-                _kappleGotoTarget = songIdx;
-                _kappleGotoTargetId = targetSongId ?? null;
-                await mk.setQueue({ songs: songIds }).catch(() => {});
-                await mk.changeToMediaAtIndex(songIdx).catch(() => {});
-            } else {
-                const targetIdx = Math.max(0, Math.min(targetFlat, allIds.length - 1));
-                _kappleGotoTarget = targetIdx;
-                _kappleGotoTargetId = targetSongId ?? null;
-                // Use setQueue+play() rather than setQueue+ctmi. ctmi hangs when MK tries to
-                // set up the audio pipeline from a cold start (FairPlay CDN setup never resolves
-                // on ALAC tracks). play() fires NPIDF as soon as MK accepts the queue start
-                // position without waiting for the full audio pipeline to settle.
-                const sqDesc = targetSongId
-                    ? { songs: allIds, startWith: { id: targetSongId } }
-                    : { songs: allIds };
-                await mk.setQueue(sqDesc).catch(() => {});
-                await mk.play().catch(() => {});
+                queued = await mk.setQueue({ song: targetSongId }).then(() => true, () => false);
+                if (superseded()) return;
+            }
+            if (queued) {
+                // Never assume where the queue starts: play() would start whatever is there.
+                const live = mk.queue?.items ?? [];
+                const pos = mk.queue?.position ?? -1;
+                const actual = _extractItemId(live[pos]) === targetSongId ? pos
+                    : live.findIndex(it => _extractItemId(it) === targetSongId);
+                if (actual >= 0) _kappleGotoTarget = actual;
+                // play() rather than ctmi when possible: ctmi waits for MusicKit's own audio pipeline,
+                // which never settles on a cold start.
+                if (actual >= 0 && actual !== pos) await mk.changeToMediaAtIndex(actual).catch(() => {});
+                else await mk.play().catch(() => {});
             }
         }
-
+        if (superseded()) return;
+        if (!queued) {
+            clearTimeout(_kappleAdvancingTimer); _kappleAdvancingTimer = null;
+            _clearAdvancing();
+            _kappleGotoTarget = null; _kappleGotoTargetId = null;
+            _kappleInGotoTransition = false; _kappleTransitioning = false;
+            _allowCDNTransition = false; _kappleNavInternal = false;
+            _kapplePendingCI = -1; _kapplePendingII = -1;
+            if (targetSongId) _kappleToast('This song could not be played');
+            return;
+        }
         // ctmi has been sent — release the advancing lock immediately so rapid prev/next
         // clicks aren't swallowed. The NPIDF filter (_kappleGotoTarget) and session-state
         // tracking (_kappleNavInternal, _kapplePendingCI/II) continue independently.
@@ -7063,16 +7172,23 @@ async function setup() {
         if (mkAudio && !_vlcMode) mkAudio.dispatchEvent(new Event('waiting'));
     }
 
+    // Where the user is, counting a change still in progress, so pressing Next twice moves two songs.
+    function _navPosition() {
+        return _kappleNavInternal && _kapplePendingCI >= 0
+            ? [_kapplePendingCI, _kapplePendingII] : [_sessionContainerIdx, _sessionItemIdx];
+    }
+
     // manual=false → auto-advance (respects repeat-one: restarts same track)
     // manual=true  → explicit user skip (always advances past current track)
     async function _kappleNext(manual = false) {
         const repeat = mk.repeatMode ?? 0; // 0=none, 1=one, 2=all
-        const ci = _sessionContainerIdx, ii = _sessionItemIdx;
+        const [ci, ii] = manual ? _navPosition() : [_sessionContainerIdx, _sessionItemIdx];
         const cur = _sessionContainers[ci];
+        const go = (c, i) => _kappleGoto(c, i, { supersede: manual });
 
         if (repeat === 1 && !manual) {
             // Repeat-one: restart same track (ci/ii unchanged).
-            if (ci >= 0) await _kappleGoto(ci, ii);
+            if (ci >= 0) await go(ci, ii);
             return;
         }
 
@@ -7088,20 +7204,20 @@ async function setup() {
 
         if (ii + 1 < cur.items.length) {
             // Next item within the same container.
-            await _kappleGoto(ci, ii + 1);
+            await go(ci, ii + 1);
         } else if (repeat === 2) {
             // Repeat-all: wrap to start of current container only (Android-matching).
-            await _kappleGoto(ci, 0);
+            await go(ci, 0);
         } else if (ci + 1 < _sessionContainers.length) {
             // Cross into the next container.
-            await _kappleGoto(ci + 1, 0);
+            await go(ci + 1, 0);
         } else {
             // End of our snapshot — check if MK already loaded more tracks.
             const mkItems = mk.queue?.items ?? [];
             const freshIds = mkItems.map(_extractItemId).filter(id => id && !cur.items.includes(id));
             if (freshIds.length) {
                 cur.items.push(...freshIds);
-                await _kappleGoto(ci, ii + 1);
+                await go(ci, ii + 1);
             } else if (mk.queue?.playbackMode === 1 && _mkOrigSkipToNext) {
                 // Station mode: MK fetches the next batch lazily when its own
                 // skip logic runs. Call the original skipToNextItem so MK triggers
@@ -7115,7 +7231,7 @@ async function setup() {
     }
 
     async function _kapplePrev() {
-        const ci = _sessionContainerIdx, ii = _sessionItemIdx;
+        const [ci, ii] = _navPosition();
         const cur = _sessionContainers[ci];
         if (ci < 0 || !cur) {
             const prevBtn = document.querySelector('amp-playback-controls button[aria-label*="Previous" i], amp-playback-controls [data-testid*="previous" i]');
@@ -7124,10 +7240,10 @@ async function setup() {
         }
         if (ii > 0) {
             // Previous item within the same container.
-            await _kappleGoto(ci, ii - 1);
+            await _kappleGoto(ci, ii - 1, { supersede: true });
         } else if (ci > 0) {
             // Cross back into the previous container, land at its last item.
-            await _kappleGoto(ci - 1, _sessionContainers[ci - 1].items.length - 1);
+            await _kappleGoto(ci - 1, _sessionContainers[ci - 1].items.length - 1, { supersede: true });
         }
         // else: at the very beginning of the session
     }
@@ -7152,8 +7268,10 @@ async function setup() {
     // drops every override before navigating, which MK's own setQueue never does (it
     // hangs whenever a MediaSource from the previous track is still attached).
     function _ownedGoto(ids, startId, label, closeGate) {
-        const items  = ids.slice();
-        const target = (startId && items.includes(startId)) ? startId : items[0];
+        // A start track missing from the list is played by itself: starting at items[0] instead
+        // would play a song nobody picked.
+        const items  = startId && !ids.includes(startId) ? [startId] : ids.slice();
+        const target = startId || items[0];
         // Reuse a container holding this exact track list so replaying the same shelf
         // reactivates it instead of stacking duplicates.
         let ci = _sessionContainers.findIndex(c =>
@@ -7169,10 +7287,52 @@ async function setup() {
         // the CDN gate open so MK can set audio.src=CDN_URL and advance its state
         // machine to fire NPIDF. Re-open it here; handleTrackChange will close it.
         _allowCDNTransition = true;
-        return _kappleGoto(ci, ii)
+        return _kappleGoto(ci, ii, { supersede: true })
             .then(()  => _DEBUG && console.log(`[MK-DBG] ${label} → owned change dispatched`))
             .catch(err => _DEBUG && console.log(`[MK-DBG] ${label} → owned change failed:`, err?.message || err));
     }
+
+    _ownedPlayRef = (ids, startId, label) => { ++_playClickSeq; return _ownedGoto(ids, startId, label); };
+    _ownedResumeRef = (ci, ii) => { _allowCDNTransition = true; return _kappleGoto(ci, ii, { supersede: true }); };
+
+    // Track IDs of a catalog album or playlist, in order. [] when they cannot be fetched.
+    const _contextTracks = new Map(); // "kind:id" → Promise<ids>
+    function _fetchContextIds({ kind, id }) {
+        const key = `${kind}:${id}`;
+        if (_contextTracks.has(key)) return _contextTracks.get(key);
+        const load = (async () => {
+            const ids = [];
+            for (let offset = 0; offset < 1000; offset += 100) {
+                const res = await mk.api.music(`/v1/catalog/${mk.storefrontId ?? 'us'}/${kind}/${encodeURIComponent(id)}/tracks`, { limit: 100, offset });
+                const page = res?.data?.data ?? [];
+                _recordItemTypes(page);
+                for (const it of page) if (/^\d{6,}$/.test(it?.id ?? '')) ids.push(it.id);
+                if (!res?.data?.next) break;
+            }
+            return ids;
+        })().catch(() => []);
+        const bounded = Promise.race([load, new Promise(res => setTimeout(() => res([]), 8000))]);
+        _contextTracks.set(key, bounded);
+        // Keep good answers for a while (playlists change), failures not at all.
+        bounded.then(ids => { if (!ids.length) _contextTracks.delete(key); else setTimeout(() => _contextTracks.delete(key), 10 * 60 * 1000); });
+        return bounded;
+    }
+
+    // Play a catalog album or playlist from startId, or from its start (a random track when
+    // shuffling) without one. Resolves to false when there is nothing to play it from.
+    // `goto` performs the change; `isStale` is true once the user has asked for something else.
+    async function _playContext(ctx, startId, label, goto, isStale = () => false) {
+        const ids = await _fetchContextIds(ctx);
+        if (isStale()) return true;
+        if (!ids.length && !startId) return false;
+        const first = mk.shuffleMode === 1 ? ids[Math.floor(Math.random() * ids.length)] : ids[0];
+        await goto(ids, startId ?? first, label);
+        return true;
+    }
+    _ownedContextRef = (ctx, startId, label) => {
+        const seq = ++_playClickSeq;
+        return _playContext(ctx, startId, label, _ownedGoto, () => seq !== _playClickSeq);
+    };
 
     // Normalise a descriptor's startWith.id to a catalog song ID.
     // Library IDs arrive as "a.123456789" — strip the prefix — and fall back to the
@@ -7180,6 +7340,7 @@ async function setup() {
     // library ID ("i.XXXX") that has no numeric form. Borrowed from the VLC path, which
     // handled these shapes; the AAC path previously required a bare numeric ID and let
     // every library-track descriptor fall through to MK.
+    let _playClickSeq = 0; // newest play request from a click, link or history entry
     function _normalizeStartId(desc) {
         const raw = desc?.startWith?.id;
         if (!raw) return null;
@@ -7198,20 +7359,6 @@ async function setup() {
             }
         }
         return _pendingExternalClickCatalogId || null;
-    }
-
-    // Resolve the library-playlist tracks the click handler pre-fetched into catalog IDs.
-    // _prewarmLibraryPlaylist starts at click time, so this is usually already resolved;
-    // the 3s race keeps a cold engine DB from stalling the track change.
-    function _resolvePlaylistCatalogIds() {
-        if (!_pendingPlaylistFetch) return Promise.resolve([]);
-        return Promise.race([
-            _pendingPlaylistFetch,
-            new Promise(res => setTimeout(() => res(null), 3000)),
-        ]).then(result => (result?.tracks || [])
-            .map(t => t.cid)
-            .filter(id => id && /^\d{6,}$/.test(id))
-        ).catch(() => []);
     }
 
     // Grey out next/previous transport buttons when no track to go to.
@@ -7326,7 +7473,9 @@ async function setup() {
     // to the mini window.
     function _pushMiniState() {
         const a = getMKAudio();
-        const v = _vlcUserMuted ? 0 : (_vlcVolPersist || (a && Number.isFinite(a.volume) && a.volume > 0 ? Math.round(a.volume * 100) : 100));
+        // The remembered level belongs to the lossless player; AAC plays through the element.
+        const elVol = _xfRamping || _xfFadedZero ? _xfBaseVol : a?.volume;
+        const v = !_vlcMode && Number.isFinite(elVol) ? Math.round(elVol * 100) : _vlcUserMuted ? 0 : (_vlcVolPersist || (a && Number.isFinite(a.volume) && a.volume > 0 ? Math.round(a.volume * 100) : 100));
         const curId = _currentAssetId || _extractItemId(mk?.nowPlayingItem);
         let loved = curId ? _lovedState[curId] : false;
         if (loved === undefined && curId) {
@@ -7458,6 +7607,49 @@ async function setup() {
             '[class*="play-button"]'               // any play-button class variant
             // NOTE: [aria-label*="Play"] removed — matches product-lockup nav links (false positive)
         );
+        if (_dbgPlaySel) {
+            // The playing (or paused) track's own button only pauses and resumes. Treating it as a
+            // new play request restarted the album at its first track.
+            if (_dbgPlaySel.querySelector('[data-testid="playback-bars"], [data-testid="pause-icon"]')) return;
+            // Cards and titles are links. One that does not name a song opens a page; playback stays.
+            const link = _dbgPlaySel.tagName === 'A' ? _dbgPlaySel.href : null;
+            if (link && !playableFromHref(link)) return;
+            // A music video link opens its page, which plays it.
+            if (link && playableFromHref(link).video) return;
+            // A song title in a track list: play it where it is, so the list continues after it.
+            if (link) {
+                const { id } = playableFromHref(link);
+                const ctx = _dbgPlaySel.closest('[data-testid="track-list-item"], .songs-list-row') ? contextFromUrl(location.href) : null;
+                if (ctx) _ownedContextRef(ctx, id, 'title link'); else _ownedPlayRef([id], id, 'song link');
+                return;
+            }
+            // A row of a catalog album or playlist names its song, so play it from here. MusicKit's page
+            // ignores a play click within a second of the last one, which left the earlier song playing.
+            const row = _dbgPlaySel.closest('[data-testid="track-list-item"], .songs-list-row');
+            const rowCtx = row ? contextFromUrl(location.href) : null;
+            const rowItem = rowCtx ? [...row.querySelectorAll('a[href]')].map(a => playableFromHref(a.href)).find(Boolean) : null;
+            if (rowItem) {
+                e.preventDefault(); e.stopImmediatePropagation();
+                if (rowItem.video) _itemTypes.set(rowItem.id, 'music-videos');
+                _ownedContextRef(rowCtx, rowItem.id, 'row');
+                return;
+            }
+            ++_playClickSeq;
+        }
+        const _mySeq = _playClickSeq;
+        const _clickStale = () => _mySeq !== _playClickSeq;
+        // Anywhere else the page has to act on the click. When it swallowed it (see above), click once
+        // more after its debounce; when it only resumed or paused, `idle` undoes our preparation.
+        let _pageActed = false;
+        const _watchClick = (idle) => {
+            if (_dbgPlaySel.dataset?.testid === 'library-track') return;
+            const stateBefore = mk.playbackState;
+            setTimeout(() => {
+                if (_pageActed || _clickStale()) return;
+                idle?.();
+                if (e.isTrusted && mk.playbackState === stateBefore && _dbgPlaySel.isConnected) _dbgPlaySel.click();
+            }, 1200);
+        };
         const isLossless = window._kappleLossless || (_engineCaps.lossless && _streamingQuality !== 'high-quality');
         if (!isLossless && !_vlcMode && _dbgPlaySel) {
             console.log('[Kapple Music AAC-GATE] click caught vlc=' + _vlcMode + ' sel=' + (_dbgPlaySel?.dataset?.testid || _dbgPlaySel?.className?.toString()?.slice(0,30) || '?'));
@@ -7484,88 +7676,50 @@ async function setup() {
             //      MK calls pause() (sets _msePaused=true) then play() during its track-change
             //      sequence; the proxy returns a never-resolving Promise → MK hangs forever.
             // Fixes mirror the VLC path: delete load/play overrides, clear _ourBlobUrl, open gate.
-            if (_allowCDNTransition) return; // gate already open from a previous click
-            const _aacMkAudio = getMKAudio();
-            if (_aacMkAudio) {
-                try { delete _aacMkAudio.load; } catch (_) {}
-                try { delete _aacMkAudio.play; } catch (_) {}
-                // Also delete paused/pause overrides — mirrors VLC path (lines 4412-4413).
-                // With paused getter returning false (playing), MK calls mkAudio.pause() before
-                // setQueue. Our pause override sets _msePaused=true then returns. MK may then
-                // call mkAudio.play() before we reinstall the proxy — hitting native play() on
-                // an element with no src and hanging. Expose native paused/pause so MK's
-                // pause→setQueue sequence completes without touching our state machine.
-                try { delete _aacMkAudio.paused; } catch (_) {}
-                try { delete _aacMkAudio.pause;  } catch (_) {}
-            }
-            _proxyInstalled = false; // handleTrackChange will reinstall for the new track
-            _msePaused = false;       // clear pause state so reinstalled proxy doesn't block
-            _ourBlobUrl = null; // allow MK's internal blob URL through blockAppleCDN line 580
+            _restoreMkApi(); // a previous click's wrappers, when its gate is still open
+            // Done only when MusicKit itself is about to change the track. Doing it for every click also
+            // hit clicks that merely resume, and while the gate is open a track end does not advance.
+            const _openAacGate = () => {
+                const _aacMkAudio = getMKAudio();
+                if (_aacMkAudio) {
+                    try { delete _aacMkAudio.load; } catch (_) {}
+                    try { delete _aacMkAudio.play; } catch (_) {}
+                    // Also delete paused/pause overrides — mirrors VLC path (lines 4412-4413).
+                    // With paused getter returning false (playing), MK calls mkAudio.pause() before
+                    // setQueue. Our pause override sets _msePaused=true then returns. MK may then
+                    // call mkAudio.play() before we reinstall the proxy — hitting native play() on
+                    // an element with no src and hanging. Expose native paused/pause so MK's
+                    // pause→setQueue sequence completes without touching our state machine.
+                    try { delete _aacMkAudio.paused; } catch (_) {}
+                    try { delete _aacMkAudio.pause;  } catch (_) {}
+                }
+                _proxyInstalled = false; // handleTrackChange will reinstall for the new track
+                _msePaused = false;       // clear pause state so reinstalled proxy doesn't block
+                _ourBlobUrl = null; // allow MK's internal blob URL through blockAppleCDN line 580
+                _allowCDNTransition = true;
+            };
             _pendingExternalClickCatalogId = null; _pendingExternalClickQueueIdx = -1;
+            // Only library rows are started from the click itself. A play button's own handler calls
+            // mk.setQueue with the exact row that was clicked; a second call from here raced it, and
+            // for an album page that call was {album: id}, which plays track 1.
+            const _isLibraryRow = _dbgPlaySel.dataset?.testid === 'library-track';
             let aacCatalogId = null;
-            let aacSetQueueDesc = null;
-            let _domWalkIsMV = false;
+            let _domWalkIsMV = !!e.target?.closest?.('[class*="vertical-video"]');
             try {
                 let el = e.target;
-                // If the click originates from inside a vertical video card, mark as MV now
-                // before the full walk so the URL fallback below skips the song path.
-                if (e.target?.closest?.('[class*="vertical-video"]')) _domWalkIsMV = true;
                 for (let depth = 0; depth < 12 && el; depth++) {
                     // Library song IDs carry an "a." prefix — strip before testing.
                     const did = el.dataset?.id || el.dataset?.contentId || el.dataset?.songId;
-                    if (did) {
-                        const numId = did.startsWith('a.') ? did.slice(2) : did;
-                        if (/^\d{7,12}$/.test(numId)) {
-                            aacCatalogId = numId;
-                            if (_domWalkIsMV) {
-                                _itemTypes.set(aacCatalogId, 'music-videos');
-                                aacSetQueueDesc = { musicVideo: aacCatalogId };
-                            }
-                            break;
-                        }
-                    }
-                    if (el.tagName === 'A' && el.href) {
-                        const mvM = el.href.match(/\/music-video\/[^/]+\/(\d{7,12})(?:[/?#]|$)/);
-                        if (mvM) {
-                            aacCatalogId = mvM[1];
-                            _itemTypes.set(aacCatalogId, 'music-videos');
-                            aacSetQueueDesc = { musicVideo: aacCatalogId };
-                            break;
-                        }
-                        const m = el.href.match(/\/(\d{7,12})(?:[/?#]|$)/);
-                        if (m) { aacCatalogId = m[1]; break; }
-                    }
-                    if (el.className && typeof el.className === 'string' && el.className.includes('vertical-video')) {
-                        _domWalkIsMV = true;
-                    }
+                    const numId = did?.replace(/^a\./, '');
+                    if (numId && /^\d{7,12}$/.test(numId)) { aacCatalogId = numId; break; }
+                    const target = el.tagName === 'A' ? playableFromHref(el.href) : null;
+                    if (target) { aacCatalogId = target.id; _domWalkIsMV ||= target.video; break; }
                     el = el.parentElement;
                 }
             } catch (_) {}
-            // Fallback: derive setQueue descriptor from the page URL when DOM walk misses.
-            // .../song/title/ID → {song:ID}, .../album/title/ID → {album:ID},
-            // .../playlist/title/pl.XXX → {playlist:pl.XXX}
+            if (aacCatalogId && _domWalkIsMV) _itemTypes.set(aacCatalogId, 'music-videos');
             _pendingPlaylistFetch = null;
             let _aacPlaylistId = null;
-            if (!aacCatalogId) {
-                try {
-                    const href = location.href;
-                    let m;
-                    if ((m = href.match(/\/music-video\/[^/]+\/(\d{7,12})(?:[/?#]|$)/))) {
-                        // Type it now — _itemTypes has never seen this ID, and _kappleGoto's
-                        // rebuild would otherwise send a music video as {songs:[id]}.
-                        aacCatalogId = m[1];
-                        _itemTypes.set(aacCatalogId, 'music-videos');
-                        aacSetQueueDesc = { musicVideo: aacCatalogId };
-                    } else if ((m = href.match(/\/song\/[^/]+\/(\d{7,12})(?:[/?#]|$)/))) {
-                        aacCatalogId = m[1];
-                        aacSetQueueDesc = { song: aacCatalogId };
-                    } else if ((m = href.match(/\/album\/[^/]+\/(\d{7,12})(?:[/?#]|$)/))) {
-                        aacSetQueueDesc = { album: m[1] };
-                    } else if ((m = href.match(/\/playlist\/[^/]+\/(pl\.[A-Za-z0-9]+)(?:[/?#]|$)/))) {
-                        aacSetQueueDesc = { playlist: m[1] };
-                    }
-                } catch (_) {}
-            }
             // Pre-fetch library playlist tracks (same as VLC path) so MK's setQueue can
             // use engine DB instead of a slow Apple API call.
             try {
@@ -7579,18 +7733,17 @@ async function setup() {
             // Fast-path: start engine session immediately without waiting for NPIDF.
             // Store the promise so the setQueue wrapper can await it before calling MK's
             // setQueue — this ensures MSE has claimed mkAudio before MK touches it.
-            _directPlayPromise = aacCatalogId ? _triggerDirectPlay(aacCatalogId, mk) : null;
+            if (aacCatalogId && _isLibraryRow) _openAacGate();
+            _directPlayPromise = aacCatalogId && _isLibraryRow ? _triggerDirectPlay(aacCatalogId, mk) : null;
             if (_directPlayPromise) _directPlayPromise.catch(() => {});
             if (_DEBUG) console.log('[Kapple Music click] external play in AAC mode — opening CDN gate'
                 + ' playbackState=' + mk.playbackState
                 + ' nowPlaying=' + (mk.nowPlayingItem?.attributes?.name || 'null')
                 + ' catalogId=' + (aacCatalogId || 'not-found')
-                + (aacSetQueueDesc ? ' desc=' + JSON.stringify(aacSetQueueDesc) : '')
                 + (_aacPlaylistId ? ' playlist=' + _aacPlaylistId + ' (pre-fetching)' : '')
                 + ' target=' + (e.target?.tagName || '?')
                 + ' testId=' + (e.target?.closest('[data-testid]')?.dataset?.testid || 'none')
                 + ' matched=' + (_dbgPlaySel?.dataset?.testid || _dbgPlaySel?.className?.toString()?.slice(0,40) || '?'));
-            _allowCDNTransition = true;
 
             // ── Instrument mk.setQueue / changeToMediaAtIndex for diagnostics ─────
             // Passthrough wrappers: log what MK's own click handler calls during the
@@ -7604,7 +7757,6 @@ async function setup() {
                 mk.changeToMediaAtIndex = _aacMkApiSaved.changeToMediaAtIndex;
                 _savedAacApiRestore = null;
             };
-            if (_savedAacApiRestore) _savedAacApiRestore(); // clear any leftover from previous click
             _savedAacApiRestore = _aacRestoreApi;
             const _aacCloseGate = () => {
                 if (_externalPlayGateTimer) { clearTimeout(_externalPlayGateTimer); _externalPlayGateTimer = null; }
@@ -7620,8 +7772,15 @@ async function setup() {
             // through the native setter and drops every override before navigating, which
             // is what MK's own setQueue never does: it hangs whenever an MSE session is
             // still attached to the element (it waits on the previous MediaSource forever).
-            const _aacOwnedGoto = (ids, startId, label) => _ownedGoto(ids, startId, label, _aacCloseGate);
+            const _aacOwnedGoto = (ids, startId, label) => _clickStale() ? undefined : _ownedGoto(ids, startId, label, _aacCloseGate);
+            // Hand a descriptor to MusicKit: nothing here could turn it into a track list.
+            const _aacPassthrough = (a) => {
+                if (_clickStale()) return Promise.resolve();
+                _openAacGate();
+                return _aacMkApiSaved.setQueue.apply(mk, a);
+            };
             mk.setQueue = (...a) => {
+                _pageActed = true;
                 const desc = a[0];
                 if (_DEBUG) console.log('[MK-DBG AAC] mk.setQueue() args=' + JSON.stringify(a).slice(0, 400));
 
@@ -7641,18 +7800,10 @@ async function setup() {
                     return fetchResult.then(result => {
                         const tracks = result?.tracks || [];
                         const catalogIds = tracks.map(t => t.cid).filter(id => id && /^\d{6,}$/.test(id));
-                        if (catalogIds.length > 1) {
-                            // Resolution order (mirrors VLC gate): DOM-extracted catalog ID
-                            // first (captured at click time, most reliable), then numeric
-                            // form of an "a." library prefix, then lid→cid map lookup.
-                            const _lidNumeric = startWithLid?.startsWith('a.') ? startWithLid.slice(2) : startWithLid;
-                            let startCid = _pendingExternalClickCatalogId
-                                || (/^\d{6,}$/.test(_lidNumeric) ? _lidNumeric : null);
-                            if (!startCid && startWithLid) {
-                                const match = tracks.find(t => t.lid === startWithLid || t.lid === startWithLid.replace(/^[a-z]\./, ''));
-                                startCid = match?.cid ?? null;
-                            }
+                        if (catalogIds.length > 0) {
+                            const startCid = resolveStartId(tracks, startWithLid, _pendingExternalClickCatalogId);
                             if (_DEBUG) console.log('[MK-DBG AAC] playlists → ' + catalogIds.length + ' tracks, startCid=' + startCid);
+                            if (startCid)
                             return _aacOwnedGoto(catalogIds, startCid, 'playlist/local');
                         }
                         // Cache cold and the engine's live fetch came back empty — nothing to
@@ -7660,7 +7811,7 @@ async function setup() {
                         if (_DEBUG) console.log('[MK-DBG AAC] playlists → cache cold, passthrough');
                         if (_externalPlayGateTimer) clearTimeout(_externalPlayGateTimer);
                         _externalPlayGateTimer = setTimeout(() => { if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout)'); _aacCloseGate(); }, 45000);
-                        const p = _aacMkApiSaved.setQueue.apply(mk, a);
+                        const p = _aacPassthrough(a);
                         if (p?.then) p.then(
                             () => _DEBUG && console.log('[MK-DBG AAC] playlists → passthrough resolved'),
                             err => { if (_DEBUG) console.log('[MK-DBG AAC] playlists → passthrough rejected:', err?.message || err); _aacCloseGate(); }
@@ -7681,10 +7832,8 @@ async function setup() {
                         const catalogIds = tracks.map(t => t.cid).filter(id => id && /^\d{6,}$/.test(id));
                         if (catalogIds.length > 0) {
                             if (_DEBUG) console.log('[MK-DBG AAC] albums → local cache: ' + catalogIds.length + ' tracks');
-                            const startCid = startWithLid
-                                ? (tracks.find(t => t.lid === startWithLid) || {}).cid
-                                : (_pendingExternalClickCatalogId || null);
-                            return _aacOwnedGoto(catalogIds, startCid, 'albums/local');
+                            const startCid = resolveStartId(tracks, startWithLid, _pendingExternalClickCatalogId);
+                            if (startCid || !startWithLid) return _aacOwnedGoto(catalogIds, startCid, 'albums/local');
                         }
                         // Cache cold — fetch album tracks directly via MK's REST API.
                         // This is a simple REST call (no playback state machine) — same as
@@ -7720,13 +7869,11 @@ async function setup() {
                                     body: JSON.stringify({ songs: cacheTracks, albums: [], playlists: {}, playlistTracks: {} })
                                 }).catch(() => {});
 
-                                const startCid = startWithLid
-                                    ? (() => {
-                                        const match = items.find(item => item.id === startWithLid);
-                                        const pp = match?.attributes?.playParams;
-                                        return pp?.catalogId || (pp?.isLibrary ? null : pp?.id) || null;
-                                    })()
-                                    : (_pendingExternalClickCatalogId || null);
+                                const startCid = resolveStartId(items.map(item => {
+                                    const pp = item?.attributes?.playParams;
+                                    return { lid: item.id, cid: pp?.catalogId || (pp?.isLibrary ? null : pp?.id) || null };
+                                }), startWithLid, _pendingExternalClickCatalogId);
+                                if (startCid || !startWithLid)
                                 return _aacOwnedGoto(directIds, startCid, 'albums/REST');
                             }
 
@@ -7735,7 +7882,7 @@ async function setup() {
                             if (_DEBUG) console.log('[MK-DBG AAC] albums → REST empty, last-resort Apple setQueue (timeout=' + _coldTimeout / 1000 + 's)');
                             if (_externalPlayGateTimer) clearTimeout(_externalPlayGateTimer);
                             _externalPlayGateTimer = setTimeout(() => { if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout after setQueue)'); _aacCloseGate(); }, _coldTimeout);
-                            const p = _aacMkApiSaved.setQueue.apply(mk, a);
+                            const p = _aacPassthrough(a);
                             if (p?.then) p.then(
                                 () => _DEBUG && console.log('[MK-DBG AAC] setQueue resolved'),
                                 err => { if (_DEBUG) console.log('[MK-DBG AAC] setQueue rejected:', err?.message || err); _aacCloseGate(); }
@@ -7760,86 +7907,25 @@ async function setup() {
                 // prefix and falls back to the catalog ID the click handler read off the DOM.
                 // The old bare /^\d{7,12}$/ test let every library-track descriptor ("a.123…",
                 // "i.XXXX") fall through to MK.
-                const startWithId = _normalizeStartId(desc);
+                // A catalog album or playlist, from the clicked row or from its start. Its whole track list is
+                // queued: with the single track MusicKit appended the rest later and jumped to track 1.
+                const swType = desc?.startWith?.type;
+                const isVideoDesc = _isVideoType(swType) || !!desc?.url?.includes('/music-video/');
+                const ctx = isVideoDesc ? null : contextFromUrl(desc?.url);
+                const fromStart = !desc?.startWith?.id || swType === 'albums' || swType === 'playlists';
+                const startWithId = fromStart ? null : _normalizeStartId(desc);
+                if (ctx && (fromStart || startWithId)) {
+                    return _playContext(ctx, startWithId, 'context', _aacOwnedGoto, _clickStale).then(ok => {
+                        if (ok) return;
+                        if (_DEBUG) console.log('[MK-DBG AAC] context fetch empty, passthrough');
+                        const p = _aacPassthrough(a);
+                        p?.catch?.(() => _aacCloseGate());
+                        return p;
+                    });
+                }
                 if (startWithId) {
-                    // startWith.type === "albums" or "playlists" means the ID is a
-                    // container, not a playable item. Owning it would feed an album ID
-                    // to mk.setQueue({songs:[albumId]}) which silently fails and leaves
-                    // the player stuck — the user has to click multiple times before MK
-                    // retries and eventually succeeds. Pass through to MK for containers.
-                    const swType = desc?.startWith?.type;
-                    if (swType === 'albums') {
-                        if (_DEBUG) console.log('[MK-DBG AAC] startWith type=albums, id=' + startWithId + ' → fetching tracks');
-                        if (_externalPlayGateTimer) clearTimeout(_externalPlayGateTimer);
-                        _externalPlayGateTimer = setTimeout(() => { if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout)'); _aacCloseGate(); }, 20000);
-                        const mkInst = window.MusicKit?.getInstance?.();
-                        const albumFetch = mkInst
-                            ? mkInst.api.music(`/v1/catalog/${mkInst.storefrontId}/albums/${encodeURIComponent(startWithId)}/tracks`, { limit: 100 })
-                                .then(res => res?.data?.data || []).catch(() => [])
-                            : Promise.resolve([]);
-                        return albumFetch.then(items => {
-                            const trackIds = items.map(item => item?.id).filter(id => id && /^\d{6,}$/.test(id));
-                            if (trackIds.length > 0) {
-                                if (_DEBUG) console.log('[MK-DBG AAC] album resolved: ' + trackIds.length + ' tracks');
-                                return _aacOwnedGoto(trackIds, trackIds[0], 'albums/catalog');
-                            }
-                            if (_DEBUG) console.log('[MK-DBG AAC] album fetch empty, passthrough');
-                            const p = _aacMkApiSaved.setQueue.apply(mk, a);
-                            if (p?.then) p.then(
-                                () => _DEBUG && console.log('[MK-DBG AAC] album passthrough resolved'),
-                                err => { if (_DEBUG) console.log('[MK-DBG AAC] album passthrough rejected:', err?.message || err); _aacCloseGate(); }
-                            );
-                            return p;
-                        });
-                    }
-                    if (swType === 'playlists') {
-                        if (_DEBUG) console.log('[MK-DBG AAC] startWith type=playlists, id=' + startWithId + ' → resolving');
-                        return _resolvePlaylistCatalogIds().then(catalogIds => {
-                            if (catalogIds.length > 1) {
-                                return _aacOwnedGoto(catalogIds, catalogIds[0], 'playlists/startWith');
-                            }
-                            if (_DEBUG) console.log('[MK-DBG AAC] playlist resolve empty, passthrough');
-                            if (_externalPlayGateTimer) clearTimeout(_externalPlayGateTimer);
-                            _externalPlayGateTimer = setTimeout(() => { if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout)'); _aacCloseGate(); }, 45000);
-                            const p = _aacMkApiSaved.setQueue.apply(mk, a);
-                            if (p?.then) p.then(
-                                () => _DEBUG && console.log('[MK-DBG AAC] playlists passthrough resolved'),
-                                err => { if (_DEBUG) console.log('[MK-DBG AAC] playlists passthrough rejected:', err?.message || err); _aacCloseGate(); }
-                            );
-                            return p;
-                        });
-                    }
-                    // If the descriptor reveals this is a music video, register it so
-                    // _isVideoId() returns true when _kappleGoto runs — without this,
-                    // play buttons on MV rows in search results produce catalogId=not-found
-                    // and the ID never gets into _itemTypes, causing _kappleGoto to treat
-                    // the MV as a song and open the wrong session type.
-                    if (swType === 'music-videos' || desc?.url?.includes('/music-video/')) {
-                        _itemTypes.set(startWithId, 'music-videos');
-                    }
-                    // A row click inside an album arrives as {url: .../album/<slug>/<id>, startWith:
-                    // {id, type:'songs'}}. Queuing just that track makes MK expand the queue to
-                    // the whole album afterwards and reset to position 0, so clicking track 6
-                    // played track 1. Seed the container with the album's tracks instead and
-                    // start at the clicked one (the same shape the albums branches use).
-                    const albumUrlId = typeof desc?.url === 'string' ? desc.url.match(/\/album\/[^/?#]+\/(\d{6,})/)?.[1] : null;
-                    const mkInstAlbum = window.MusicKit?.getInstance?.();
-                    if (albumUrlId && mkInstAlbum?.storefrontId) {
-                        if (_externalPlayGateTimer) clearTimeout(_externalPlayGateTimer);
-                        _externalPlayGateTimer = setTimeout(() => { if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout)'); _aacCloseGate(); }, 20000);
-                        return mkInstAlbum.api.music(`/v1/catalog/${mkInstAlbum.storefrontId}/albums/${encodeURIComponent(albumUrlId)}/tracks`, { limit: 100 })
-                            .then(res => res?.data?.data || []).catch(() => [])
-                            .then(items => {
-                                const trackIds = items.map(item => item?.id).filter(id => id && /^\d{6,}$/.test(id));
-                                if (trackIds.includes(startWithId)) {
-                                    return _aacOwnedGoto(trackIds, startWithId, 'album/startWith');
-                                }
-                                return _aacOwnedGoto([startWithId], startWithId, 'startWith');
-                            });
-                    }
-                    // Single-item container. The NPIDF handler syncs MK's live queue into
-                    // the active container on every track load, so the rest of the context
-                    // fills itself in without an extra fetch here.
+                    // Register a video first, or _kappleGoto would queue it as a song.
+                    if (isVideoDesc) _itemTypes.set(startWithId, 'music-videos');
                     return _aacOwnedGoto([startWithId], startWithId, 'startWith');
                 }
 
@@ -7849,7 +7935,7 @@ async function setup() {
                     if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout after setQueue)');
                     _aacCloseGate();
                 }, 45000);
-                const p = _aacMkApiSaved.setQueue.apply(mk, a);
+                const p = _aacPassthrough(a);
                 if (p?.then) p.then(
                     () => _DEBUG && console.log('[MK-DBG AAC] setQueue resolved'),
                     err => {
@@ -7861,6 +7947,8 @@ async function setup() {
             };
             mk.changeToMediaAtIndex = (idx) => {
                 if (_DEBUG) console.log('[MK-DBG AAC] mk.changeToMediaAtIndex(' + idx + ')');
+                _pageActed = true;
+                _openAacGate();
                 const p = _aacMkApiSaved.changeToMediaAtIndex.call(mk, idx);
                 if (p?.then) p.then(() => _DEBUG && console.log('[MK-DBG AAC] ctmi resolved'),
                                     err => _DEBUG && console.log('[MK-DBG AAC] ctmi rejected:', err?.message || err));
@@ -7890,20 +7978,13 @@ async function setup() {
                 if (_DEBUG) console.log('[Kapple Music click] AAC CDN gate reset (safety timeout)');
                 _aacCloseGate();
             }, 20000);
-            // For MV play buttons inside vertical-video cards: do NOT call setQueue directly.
-            // MK's own bubble-phase handler will call mk.setQueue({musicVideo:id, startWith:{id:id}})
-            // through our wrapper, which routes it through _aacOwnedGoto → _kappleGoto — a single
-            // clean transition. Calling setQueue here too causes a double setQueue: MK processes
-            // ours first (navigating/firing an old-track NPIDF) and then processes its own through
-            // the wrapper, making the NPIDF filter see the old track as spurious and block it.
-            const _aacDesc = (_domWalkIsMV && _isVideoId(aacCatalogId))
-                ? null  // MV play button: let MK's bubble-phase handler drive via our wrapper
-                : aacSetQueueDesc ?? (aacCatalogId ? { song: aacCatalogId } : null);
-            if (_aacDesc) {
-                // Use the original (not our wrapper) to avoid double-logging for our own call.
-                _aacMkApiSaved.setQueue.call(mk, _aacDesc).then(() => _aacMkApiSaved.setQueue && mk.play()).catch(() => {});
+            // A library row plays on a single click, which MusicKit's own handler does not do.
+            if (_isLibraryRow && aacCatalogId && !_domWalkIsMV) {
+                _aacMkApiSaved.setQueue.call(mk, { song: aacCatalogId })
+                    .then(() => { if (!_clickStale()) return mk.play(); }).catch(() => {});
             }
-            // If no descriptor: gate is open + MK API wrappers installed; MK's own bubble-phase
+            _watchClick(_aacCloseGate);
+            // MK API wrappers installed; MK's own bubble-phase
             // handler will call mk.setQueue or mk.changeToMediaAtIndex — logged by our wrappers.
             return; // handleTrackChange fires on NPIDF; no need for queue-change polling here
         }
@@ -7921,7 +8002,7 @@ async function setup() {
                 console.log('[Kapple Music VLC-GATE] MV click-action — skipping interceptor, allowing navigation');
                 return;
             }
-            if (_mkApiSaved) return;
+            _restoreMkApi(); // a previous click's wrappers, when its gate is still open
             // MK's setQueue reuses the existing mkAudio element. It calls:
             //   mkAudio.src = ''  → fine
             //   mkAudio.load()    → BLOCKED by our instance override → Promise hangs, NPIDF never fires
@@ -7962,10 +8043,8 @@ async function setup() {
                         if (/^\d{7,12}$/.test(numId)) { _pendingExternalClickCatalogId = numId; break; }
                     }
                     // href on anchor containing a numeric song ID
-                    if (el.tagName === 'A' && el.href) {
-                        const m = el.href.match(/\/(\d{7,12})(?:[/?#]|$)/);
-                        if (m) { _pendingExternalClickCatalogId = m[1]; break; }
-                    }
+                    const target = el.tagName === 'A' ? playableFromHref(el.href) : null;
+                    if (target) { _pendingExternalClickCatalogId = target.id; break; }
                     el = el.parentElement;
                 }
             } catch (_) {}
@@ -8025,7 +8104,14 @@ async function setup() {
                 if (p?.then) p.then(() => console.log('[VLC-MK] mk.play() resolved'), e => console.log('[VLC-MK] mk.play() rejected:', e?.message || e));
                 return p;
             };
-            mk.setQueue = (...a) => {
+            const _vlcOwnedGoto = (ids, startId, label) => _clickStale() ? undefined : _ownedGoto(ids, startId, label, () => {
+                _restoreMkApi();
+                _pendingExternalClickCatalogId = null; _pendingExternalClickQueueIdx = -1;
+                _pendingPlaylistFetch = null;
+            });
+            // fromContext: the track list could not be fetched, so resolve the descriptor the other ways.
+            const setQueueVlc = (fromContext, a) => {
+                _pageActed = true;
                 console.log('[VLC-MK] mk.setQueue() args=' + JSON.stringify(a).slice(0,200));
                 // setQueue({playlists:[...]}) fetches tracks from Apple's network — this stalls
                 // when DNS/network is slow, hanging for >20s and preventing NPIDF from firing.
@@ -8040,10 +8126,6 @@ async function setup() {
                     const isLibraryTrack = targetId.startsWith('a.') || targetId.startsWith('i.');
                     if (isLibraryTrack) {
                         const startWithLid = targetId;
-                        // Pre-computed numeric catalog ID from DOM extraction or "a." prefix strip.
-                        const targetNumId = targetId.startsWith('a.') ? targetId.slice(2) : targetId;
-                        const domCatalogId = _pendingExternalClickCatalogId ||
-                            (/^\d{6,}$/.test(targetNumId) ? targetNumId : null);
                         const fetchPromise = _pendingPlaylistFetch
                             ? Promise.race([_pendingPlaylistFetch, new Promise(res => setTimeout(() => res(null), 3000))])
                             : Promise.resolve(null);
@@ -8054,20 +8136,9 @@ async function setup() {
                                 .map(t => t.cid)
                                 .filter(id => id && /^\d{6,}$/.test(id));
                             if (catalogIds.length > 1) {
-                                // Resolve the startWith catalogId: prefer DOM-extracted id, fall back to
-                                // lid→cid lookup which handles opaque "i.XXXX" library item IDs.
-                                let catalogId = domCatalogId;
-                                if (!catalogId && startWithLid) {
-                                    const match = tracks.find(t => t.lid === startWithLid || t.lid === startWithLid.replace(/^[a-z]\./, ''));
-                                    catalogId = match?.cid ?? null;
-                                }
-                                // Local cache hit — build songs descriptor without touching Apple's CDN setQueue.
+                                const catalogId = resolveStartId(tracks, startWithLid, _pendingExternalClickCatalogId);
                                 if (_DEBUG) console.log('[MK-DBG] setQueue → local cache: ' + catalogIds.length + ' tracks, startWith=' + catalogId);
-                                const pDesc = {songs: catalogIds};
-                                if (catalogId && catalogIds.includes(catalogId)) pDesc.startWith = {id: catalogId};
-                                const p = _mkApiSaved.setQueue.call(mk, pDesc);
-                                if (p?.then) p.then(() => _DEBUG && console.log('[MK-DBG] local cache resolved'), e2 => _DEBUG && console.log('[MK-DBG] local cache rejected:', e2?.message || String(e2)));
-                                return p;
+                                if (catalogId) return _vlcOwnedGoto(catalogIds, catalogId, 'playlist/local');
                             }
                             // Cache cold (DB empty + engine live-fetch failed/DRM not available).
                             // Fall through to Apple's setQueue({playlists:[...]}) — slow but reliable.
@@ -8080,6 +8151,15 @@ async function setup() {
                             return p;
                         });
                     }
+                }
+                // Catalog album or playlist: own the change with its full track list, as in AAC mode.
+                const vlcSwType = desc?.startWith?.type;
+                const vlcCtx = _isVideoType(vlcSwType) ? null : contextFromUrl(desc?.url);
+                const vlcFromStart = !desc?.startWith?.id || vlcSwType === 'albums' || vlcSwType === 'playlists';
+                const vlcStartId = vlcFromStart ? null : _normalizeStartId(desc);
+                if (vlcCtx && !fromContext && (vlcFromStart || vlcStartId)) {
+                    return _playContext(vlcCtx, vlcStartId, 'context', _vlcOwnedGoto, _clickStale)
+                        .then(ok => ok ? undefined : setQueueVlc(true, a));
                 }
                 // Helper: find catalogId in session containers or add from mk.queue, then _kappleGoto.
                 // _kappleGoto is the ONLY safe path in VLC mode — it stops the poll, tears down
@@ -8099,7 +8179,7 @@ async function setup() {
                                 if (!cur.items.includes(id)) cur.items.push(id);
                                 const ii = cur.items.indexOf(id);
                                 console.log('[Kapple Music VLC] → _kappleGoto(' + ci + ',' + ii + ') id=' + id + ' via click-idx=' + _pendingExternalClickQueueIdx);
-                                _kappleGoto(ci, ii).catch(() => {});
+                                _kappleGoto(ci, ii, { supersede: true }).catch(() => {});
                                 return true;
                             }
                         }
@@ -8109,7 +8189,7 @@ async function setup() {
                         const ii = (_sessionContainers[c]?.items ?? []).indexOf(id);
                         if (ii >= 0) {
                             console.log('[Kapple Music VLC] → _kappleGoto(' + c + ',' + ii + ') id=' + id);
-                            _kappleGoto(c, ii).catch(() => {});
+                            _kappleGoto(c, ii, { supersede: true }).catch(() => {});
                             return true;
                         }
                     }
@@ -8121,7 +8201,7 @@ async function setup() {
                         if (!cur.items.includes(id)) cur.items.push(id);
                         const ii = cur.items.indexOf(id);
                         console.log('[Kapple Music VLC] → _kappleGoto(' + ci + ',' + ii + ') id=' + id + ' (added to container)');
-                        _kappleGoto(ci, ii).catch(() => {});
+                        _kappleGoto(ci, ii, { supersede: true }).catch(() => {});
                         return true;
                     }
                     return false;
@@ -8176,7 +8256,9 @@ async function setup() {
                 _pendingExternalClickCatalogId = null; _pendingExternalClickQueueIdx = -1;
                 return _vlcStopped.then(() => _origSQ.apply(mk, a));
             };
+            mk.setQueue = (...a) => setQueueVlc(false, a);
             mk.changeToMediaAtIndex = (idx) => {
+                _pageActed = true;
                 console.log('[VLC-MK] mk.changeToMediaAtIndex(' + idx + ')');
                 const p = _mkApiSaved.changeToMediaAtIndex.call(mk, idx);
                 if (p?.then) p.then(() => console.log('[VLC-MK] ctmi(' + idx + ') resolved'), e => console.log('[VLC-MK] ctmi(' + idx + ') rejected:', e?.message || e));
@@ -8201,7 +8283,7 @@ async function setup() {
             _savedGateTracingCleanup = _gateTracingCleanup;
 
             if (_externalPlayGateTimer) clearTimeout(_externalPlayGateTimer);
-            _externalPlayGateTimer = setTimeout(() => {
+            const _vlcGateIdle = () => {
                 // No track change happened — restore VLC state and close gate.
                 if (_mkApiSaved) { mk.play = _mkApiSaved.play; mk.setQueue = _mkApiSaved.setQueue; mk.changeToMediaAtIndex = _mkApiSaved.changeToMediaAtIndex; _mkApiSaved = null; }
                 if (_savedGateTracingCleanup) { _savedGateTracingCleanup(); _savedGateTracingCleanup = null; }
@@ -8217,8 +8299,10 @@ async function setup() {
                 }
                 _allowCDNTransition = false;
                 _externalPlayGateTimer = null;
-                if (_DEBUG) console.log('[Kapple Music click] CDN gate reset (safety timeout)');
-            }, 20000);
+                if (_DEBUG) console.log('[Kapple Music click] CDN gate reset (no track change)');
+            };
+            _externalPlayGateTimer = setTimeout(_vlcGateIdle, 20000);
+            _watchClick(() => { clearTimeout(_externalPlayGateTimer); _vlcGateIdle(); });
         }
 
         const PS = window.MusicKit?.PlaybackStates;
@@ -8258,7 +8342,7 @@ async function setup() {
                 const intraIdx = cur2 ? cur2.items.indexOf(newNext) : -1;
                 if (intraIdx >= 0 && intraIdx !== _sessionItemIdx + 1) {
                     console.log('[Kapple Music] track-click: non-linear same-playlist jump to ci=', ci, 'ii=', intraIdx);
-                    _kappleGoto(ci, intraIdx).catch(() => {});
+                    _kappleGoto(ci, intraIdx, { supersede: true }).catch(() => {});
                 } else {
                     console.log('[Kapple Music] track-click: inserted at next, calling _kappleNext');
                     _kappleNext(true).catch(() => {});
@@ -8276,6 +8360,7 @@ async function setup() {
     }, true);
 
     setupQueueHistory(mk); // async; fire-and-forget: loads history, then enables listener + inject
+    _installAppleLyricsClock(mk);
     _resumeSetup(mk);      // async; fire-and-forget: install save hooks + offer resume chip
     _discordSetup(mk);     // async; fire-and-forget: install Discord Rich Presence hooks
     _scrobbleSetup();      // async; fire-and-forget: load Last.fm + ListenBrainz status
@@ -8290,27 +8375,27 @@ async function setup() {
     // fetches the next batch asynchronously), sync them into the active container so
     // _kappleNext and gapless pre-warm see the full list immediately.
     mk.addEventListener('queueItemsDidChange', () => {
-        const activeCur = _sessionContainers[_sessionContainerIdx];
-        if (!activeCur) return;
-        const mkLive = mk.queue?.items ?? [];
-        _recordItemTypes(mkLive);
-        const activeCurSet = new Set(activeCur.items);
-        let added = 0;
-        for (const mkItem of mkLive) {
-            const id = _extractItemId(mkItem);
-            if (id && !activeCurSet.has(id)) {
-                activeCur.items.push(id);
-                activeCurSet.add(id);
-                added++;
-            }
-        }
-        if (added) {
-            console.log(`[Kapple Music Station] queueItemsDidChange — added ${added} new item(s) to container, total=${activeCur.items.length}`);
-            _updateTransportButtons();
-        }
+        _recordItemTypes(mk.queue?.items);
+        if (_followMkQueue()) _updateTransportButtons();
     });
 
-    mk.addEventListener('nowPlayingItemDidChange', async () => {
+    // Make the active container match MusicKit's queue after a shuffle, "Play Next", an edit in the
+    // Up Next panel, or tracks appended by a station. Next, Previous and auto-advance read the container.
+    function _followMkQueue() {
+        if (_kappleGotoTarget !== null) return false; // mid-change: the queue may be the next context's
+        const cur = _sessionContainers[_sessionContainerIdx];
+        if (!cur) return false;
+        const live = (mk.queue?.items ?? []).map(_extractItemId).filter(Boolean);
+        const next = mirrorQueue(cur.items, _sessionItemIdx, live, mk.queue?.position ?? -1);
+        if (!next) return false;
+        cur.items = next.items;
+        _sessionItemIdx = next.index;
+        console.log(`[Kapple Music] session list follows the queue: ${next.items.length} track(s), at ${next.index}`);
+        return true;
+    }
+
+    let _trackEventSeq = 0;
+    const _onNowPlayingChange = async () => {
         console.log('[NPIDF] fired item=' + (mk.nowPlayingItem?.attributes?.name || 'null') + ' allowCDN=' + _allowCDNTransition + ' kappleGotoTarget=' + _kappleGotoTarget);
         // During a controlled _kappleGoto transition, filter out spurious NPIDFs.
         // setQueue fires a null NPIDF (item === null) that must be fully suppressed —
@@ -8345,9 +8430,10 @@ async function setup() {
                     _allowCDNTransition = false;
                     clearTimeout(_externalPlayGateTimer); _externalPlayGateTimer = null;
                     if (_kapplePendingCI >= 0 && !_kappleAdvancing) {
-                        const rCI = _kapplePendingCI, rII = _kapplePendingII;
+                        const rCI = _kapplePendingCI, rII = _kapplePendingII, rSeq = _gotoSeq;
                         console.log('[Kapple Music] NPIDF filter: gate closed — retrying _kappleGoto ci=', rCI, 'ii=', rII);
-                        setTimeout(() => _kappleGoto(rCI, rII), 250);
+                        // Unless it arrived meanwhile, or the user picked something else.
+                        setTimeout(() => { if (rSeq === _gotoSeq && _kappleGotoTarget !== null) _kappleGoto(rCI, rII); }, 250);
                     }
                 }
                 return;
@@ -8359,6 +8445,7 @@ async function setup() {
         // Confirm the track change and release any residual advance lock.
         // (_kappleAdvancing is normally already false — released right after ctmi in _kappleGoto.)
         _clearAdvancing();
+        const eventSeq = ++_trackEventSeq;
         // MK briefly fires null during queue transitions. Poll up to 250 ms for the
         // item to settle so handleTrackChange always sees a real item, and MPRIS
         // never gets a spurious Stopped between tracks.
@@ -8369,6 +8456,9 @@ async function setup() {
                 item = mk.nowPlayingItem;
                 if (item) break;
             }
+            // The item's own event came while this one waited, and has loaded it. Loading it again
+            // threw away the pre-opened session, which put a gap at every track change.
+            if (eventSeq !== _trackEventSeq) return;
         }
         // Close the VLC CDN gate when a real track NPIDF arrives. Doing it here (after
         // the item poll) rather than in check(true) avoids restoring mk.play to the VLC
@@ -8402,27 +8492,17 @@ async function setup() {
                     // Auto-advance within the current container (MK-driven for AAC).
                     _sessionItemIdx++;
                 } else {
-                    // Check if the new track is elsewhere in the current container
-                    // (user clicked track 7 while at track 2 in the same playlist).
-                    const intraIdx = cur ? cur.items.indexOf(songId) : -1;
-                    if (intraIdx >= 0) {
-                        // Intra-container non-linear jump (user clicked track 7 while at track 2).
-                        _sessionItemIdx = intraIdx;
+                    // Another position in the current container, or a return to an earlier one (most recent
+                    // first) — but only if it is what MusicKit has queued. A song can be on several lists.
+                    const liveIds = (mk.queue?.items ?? []).map(_extractItemId).filter(Boolean);
+                    const fits = c => c?.items.includes(songId) && (liveIds.length < 2 || sameContext(c.items, liveIds));
+                    if (fits(cur)) {
+                        _sessionItemIdx = cur.items.indexOf(songId);
                     } else {
-                        // Search previously visited containers (most-recent first) before creating
-                        // a new one — inter-playlist returns (A→B→A) should reactivate the original
-                        // container rather than accumulating duplicates.
-                        let interIdx = -1;
-                        let interCI  = -1;
-                        for (let ci = _sessionContainers.length - 1; ci >= 0; ci--) {
-                            if (ci === _sessionContainerIdx) continue;
-                            const idx = _sessionContainers[ci].items.indexOf(songId);
-                            if (idx >= 0) { interCI = ci; interIdx = idx; break; }
-                        }
+                        const interCI = _sessionContainers.findLastIndex(fits);
                         if (interCI >= 0) {
-                            // Return to a previously visited container.
                             _sessionContainerIdx = interCI;
-                            _sessionItemIdx      = interIdx;
+                            _sessionItemIdx      = _sessionContainers[interCI].items.indexOf(songId);
                         } else {
                             const mkItems2 = mk.queue?.items ?? [];
                             const mkPos2   = mk.queue?.position ?? 0;
@@ -8453,22 +8533,9 @@ async function setup() {
                 }
             }
 
-            // On every track load, sync MK's live queue into the current container.
-            // Station/radio queues grow track-by-track; this catches new additions
-            // before _kappleNext fires so prev/next state and gapless pre-warm are accurate.
-            const activeCur = _sessionContainers[_sessionContainerIdx];
-            if (activeCur) {
-                const mkLive = mk.queue?.items ?? [];
-                _recordItemTypes(mkLive);
-                const activeCurSet = new Set(activeCur.items);
-                for (const mkItem of mkLive) {
-                    const id = _extractItemId(mkItem);
-                    if (id && !activeCurSet.has(id)) {
-                        activeCur.items.push(id);
-                        activeCurSet.add(id);
-                    }
-                }
-            }
+            // Station queues grow track by track, and shuffle reorders them.
+            _recordItemTypes(mk.queue?.items);
+            _followMkQueue();
         }
         handleTrackChange(mk);
         _updateTransportButtons();
@@ -8481,7 +8548,8 @@ async function setup() {
         } else {
             sendMprisStatus('Stopped');
         }
-    });
+    };
+    mk.addEventListener('nowPlayingItemDidChange', _onNowPlayingChange);
 
     let trackFallbackTimer;
     mk.addEventListener('playbackStateDidChange', () => {
@@ -11422,13 +11490,20 @@ window.kappleGetQueueInfo = function () {
         const rowRect = accountRow.getBoundingClientRect();
         if (!navRect.height || !rowRect.height) return;
         const top = rowRect.top - navRect.top + (rowRect.height - _szN) / 2;
-        const gap = 8;
+        const gap = 5;
         cog.style.top   = `${top}px`;
         cog.style.right = '10px';
         dlBtn.style.top   = `${top}px`;
         dlBtn.style.right = `${10 + _szN + gap}px`;
         miniBtn.style.top   = `${top}px`;
         miniBtn.style.right = `${10 + 2 * (_szN + gap)}px`;
+        // End the account name where the buttons begin; a longer one ran underneath them.
+        const name = accountRow.querySelector('[class*="user__name"]');
+        if (name) {
+            const room = navRect.right - 10 - 3 * _szN - 2 * gap - 6 - name.getBoundingClientRect().left;
+            nav.style.setProperty('--kapple-account-name-width', `${Math.max(0, Math.floor(room))}px`);
+            name.title = name.textContent.trim();
+        }
     }
 
     // Watch the entire document so the cog re-mounts after SPA navigation

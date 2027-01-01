@@ -218,6 +218,25 @@ sheet.replaceSync(`
     transform: translateZ(0) !important;
   }
 
+  /* ── Full-screen player fills the window ──
+     Apple caps it at 2560 × 1440 and centres it, which leaves the page showing above and below
+     (or beside) it in a larger window. Same variables Apple sets, so its layout follows. */
+  [class*="content-wrapper"]:has(.lyrics__container, .info__container, .desktop-now-playing__container) {
+    --full-screen-modal-max-width: none !important;
+    --full-screen-modal-max-height: none !important;
+  }
+  .lyrics__container[class*="svelte"] { max-width: none !important; }
+
+  /* ── Sidebar: logo and account name stop where our buttons start (widths measured in JS) ── */
+  nav.navigation [data-kapple-logo] { max-width: var(--kapple-logo-width, none) !important; height: auto !important; }
+  nav.navigation [class*="account-menu"] [class*="user__name"] {
+    display: block !important;
+    max-width: var(--kapple-account-name-width, none) !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+  }
+
   /* ── Collapsible sidebar ── */
   body.kapple-sidebar-collapsed nav.navigation,
   body.kapple-sidebar-collapsed [data-testid="header"] {
@@ -817,6 +836,12 @@ function _findInNavStack(stack, cursor, href) {
             const height = headerRect.height || 44; // fallback if not yet laid out
             wrap.style.top    = `${top}px`;
             wrap.style.height = `${height}px`;
+            const logo = header.querySelector('svg, img');
+            if (logo && navRect.width) {
+                logo.setAttribute('data-kapple-logo', '');
+                const room = wrap.getBoundingClientRect().left - logo.getBoundingClientRect().left - 8;
+                if (room > 0) nav.style.setProperty('--kapple-logo-width', `${Math.floor(room)}px`);
+            }
         };
 
         positionButtons();

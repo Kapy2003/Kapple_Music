@@ -12,6 +12,8 @@ Changelog, and releases are numbered MAJOR.MINOR.PATCH.
 - **Wrong Song on Click**: clicking a song in an album or playlist could play track 1, a neighbouring song, or nothing. The clicked row now decides the track, the whole album or playlist is queued behind it, and the newest of several quick clicks wins.
 - **Pause Button on the Playing Row**: pausing or resuming from a track's own row no longer restarts the album.
 - **Next/Previous**: pressing it several times quickly moves that many songs, and it follows shuffle, Play Next and edits made in Up Next.
+- **Full-Screen Player Gaps**: the full-screen player fills windows larger than 2560 × 1440, including tall ones.
+- **Sidebar Overlaps**: the logo and the account name no longer run under the sidebar buttons.
 - **Silent Playback After a Crossfade**: pausing or seeking during a fade-out restores the volume, and crossfade is off until it is turned on in Settings.
 - **Hover Preloading**: hovering album and artist links no longer opens engine sessions that fail and block playback.
 - **History, Links and Resume**: these start reliably while another song is playing, and resume returns to the saved position in the list.

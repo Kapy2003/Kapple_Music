@@ -11454,13 +11454,20 @@ window.kappleGetQueueInfo = function () {
         const rowRect = accountRow.getBoundingClientRect();
         if (!navRect.height || !rowRect.height) return;
         const top = rowRect.top - navRect.top + (rowRect.height - _szN) / 2;
-        const gap = 8;
+        const gap = 5;
         cog.style.top   = `${top}px`;
         cog.style.right = '10px';
         dlBtn.style.top   = `${top}px`;
         dlBtn.style.right = `${10 + _szN + gap}px`;
         miniBtn.style.top   = `${top}px`;
         miniBtn.style.right = `${10 + 2 * (_szN + gap)}px`;
+        // End the account name where the buttons begin; a longer one ran underneath them.
+        const name = accountRow.querySelector('[class*="user__name"]');
+        if (name) {
+            const room = navRect.right - 10 - 3 * _szN - 2 * gap - 6 - name.getBoundingClientRect().left;
+            nav.style.setProperty('--kapple-account-name-width', `${Math.max(0, Math.floor(room))}px`);
+            name.title = name.textContent.trim();
+        }
     }
 
     // Watch the entire document so the cog re-mounts after SPA navigation

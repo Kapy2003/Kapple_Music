@@ -24,7 +24,7 @@ function parseContentUrl(url) {
     // /library/playlists/{id}  → type: library-playlist
     const path = new URL(url, 'https://music.apple.com').pathname;
     let m;
-    if ((m = path.match(/\/library\/playlists\/([^/?#]+)/))) {
+    if ((m = path.match(/\/library\/playlists?\/([^/?#]+)/))) {
         return { type: 'library-playlist', id: m[1] };
     }
     if ((m = path.match(/\/album\/(?:[^/]+\/)?([^/?#]+)/))) {

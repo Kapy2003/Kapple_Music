@@ -44,7 +44,7 @@ export function installTransportControls({ root = document, state, command }) {
                 const previous = host.getAttribute('direction') === 'previous';
                 const action = previous ? 'previous' : 'next';
                 const icon = `<svg viewBox="0 0 32 28" width="24" height="24" aria-hidden="true"><g fill="currentColor"${previous ? ' transform="translate(32 0) scale(-1 1)"' : ''}><path d="M5 5v18l11-9zm11 0v18l11-9zM27 5h2v18h-2z"/></g></svg>`;
-                const b = button(host, action, icon, previous ? 'Previous track' : 'Next track');
+                const b = button(host, action, icon, previous ? '上一首' : '下一首');
                 const disabled = previous ? !s.canPrevious : !s.canNext;
                 if (b.disabled !== disabled) b.disabled = disabled;
                 b.style.opacity = disabled ? '0.35' : '';

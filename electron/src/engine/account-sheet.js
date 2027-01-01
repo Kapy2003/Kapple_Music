@@ -121,7 +121,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
         if (failure?.url) {
             // Where the problem is fixed (reset a password, accept terms): one click away.
             const host = new URL(failure.url).host;
-            const link = el(doc, 'button', { type: 'button', class: 'link' }, `Open ${host}`);
+            const link = el(doc, 'button', { type: 'button', class: 'link' }, `打开 ${host}`);
             link.addEventListener('click', () => openUrl(failure.url));
             msg.append(' ', link);
         }
@@ -159,16 +159,16 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
     function showSignIn(error = '', { email: knownEmail = '', failure = null } = {}) {
         view = 'signin';
         busy = false;
-        const email = el(doc, 'input', { type: 'email', placeholder: 'Email or Phone Number', autocomplete: 'username', spellcheck: false, value: knownEmail });
-        const pass = el(doc, 'input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+        const email = el(doc, 'input', { type: 'email', placeholder: '邮箱或手机号', autocomplete: 'username', spellcheck: false, value: knownEmail });
+        const pass = el(doc, 'input', { type: 'password', placeholder: '密码', autocomplete: 'current-password' });
         inputs = [email, pass];
-        const eye = el(doc, 'button', { type: 'button', class: 'eye', 'aria-label': 'Show password', 'aria-pressed': 'false' });
+        const eye = el(doc, 'button', { type: 'button', class: 'eye', 'aria-label': '显示密码', 'aria-pressed': 'false' });
         let revealTimer = null;
         const reveal = (on) => {
             clearTimeout(revealTimer);
             pass.type = on ? 'text' : 'password';
             eye.setAttribute('aria-pressed', String(on));
-            eye.setAttribute('aria-label', on ? 'Hide password' : 'Show password');
+            eye.setAttribute('aria-label', on ? '隐藏密码' : '显示密码');
             eye.innerHTML = on ? EYE_SLASH : EYE;
             if (on) revealTimer = setTimeout(() => reveal(false), REVEAL_MS);
         };
@@ -178,18 +178,18 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
         hidePassword = () => reveal(false);
         msg = el(doc, 'div', { class: 'msg', 'aria-live': 'polite' });
         remember = el(doc, 'input', { type: 'checkbox', id: 'kapple-account-remember' });
-        const rememberRow = el(doc, 'label', { class: 'remember', htmlFor: 'kapple-account-remember' }, remember, ' Remember password on this computer');
-        primary = button('Sign In', { isPrimary: true, onClick: submitSignIn });
+        const rememberRow = el(doc, 'label', { class: 'remember', htmlFor: 'kapple-account-remember' }, remember, ' 在此电脑上记住密码');
+        primary = button('登录', { isPrimary: true, onClick: submitSignIn });
         render(
-            [el(doc, 'h1', { id: 'kapple-account-title' }, knownEmail ? 'Sign-In Required' : 'Sign in with your Apple Account'),
+            [el(doc, 'h1', { id: 'kapple-account-title' }, knownEmail ? '需要登录' : '使用 Apple 账户登录'),
             el(doc, 'div', { class: 'sub' }, knownEmail
-                ? `Enter the password for your Apple Account ${knownEmail}.`
-                : 'Lossless and Hi-Res Lossless use Apple’s FairPlay, which needs its own sign-in.')],
+                ? `请输入 Apple 账户的密码 ${knownEmail}.`
+                : '无损和高解析无损使用 Apple 的 FairPlay，需要单独登录。')],
             [el(doc, 'div', { class: 'group' }, email, el(doc, 'div', { class: 'pw' }, pass, eye)),
                 rememberRow,
-            el(doc, 'div', { class: 'note' }, 'Enter your Apple ID email (e.g. user@gmail.com or @icloud.com) or phone number with country code. Your password is sent only to Apple.'),
+            el(doc, 'div', { class: 'note' }, '输入你的 Apple ID 邮箱（例如 user@gmail.com 或 @icloud.com）或带国家区号的手机号。密码只会发送给 Apple。'),
                 msg],
-            [button('Cancel', { onClick: cancel }), primary],
+            [button('取消', { onClick: cancel }), primary],
         );
         for (const i of inputs) {
             i.addEventListener('input', () => { primary.disabled = busy || !ready(); setMessage(''); });
@@ -211,12 +211,12 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
                 inputs[0].value = rawUser;
             }
         }
-        setBusy(true, 'Signing In…');
+        setBusy(true, '正在登录…');
         let res;
         try { res = await signIn(rawUser, inputs[1].value, !!remember?.checked); }
         catch (e) { res = { ok: false, error: e?.message }; }
         if (view !== 'signin') return; // moved on to the code meanwhile
-        if (!res?.ok) { setBusy(false); setMessage(res?.error || 'Could not sign in. Try again.', true); }
+        if (!res?.ok) { setBusy(false); setMessage(res?.error || '无法登录，请重试。', true); }
         // ok: stay busy until the engine asks for the code or reports FairPlay ready
         else startPoll();
     }
@@ -230,7 +230,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
             if (i === CODE_LENGTH / 2) fields.appendChild(el(doc, 'span', { class: 'sep', 'aria-hidden': 'true' }));
             const inp = el(doc, 'input', {
                 type: 'text', inputMode: 'numeric', maxLength: CODE_LENGTH,
-                autocomplete: i === 0 ? 'one-time-code' : 'off', 'aria-label': `Digit ${i + 1} of ${CODE_LENGTH}`,
+                autocomplete: i === 0 ? 'one-time-code' : 'off', 'aria-label': `验证码第 ${i + 1} 位，共 ${CODE_LENGTH} 位`,
             });
             inp.addEventListener('input', () => fill(i, inp.value));
             inp.addEventListener('paste', (e) => { e.preventDefault(); fill(i, e.clipboardData?.getData('text') ?? ''); });
@@ -244,13 +244,13 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
             fields.appendChild(inp);
         }
         msg = el(doc, 'div', { class: 'msg', 'aria-live': 'polite' });
-        primary = button('Continue', { isPrimary: true, onClick: submitCodeNow });
+        primary = button('继续', { isPrimary: true, onClick: submitCodeNow });
         render(
-            [el(doc, 'h1', { id: 'kapple-account-title' }, 'Enter Verification Code'),
-            el(doc, 'div', { class: 'sub' }, 'A verification code was sent to your other devices. Enter it to continue.')],
+            [el(doc, 'h1', { id: 'kapple-account-title' }, '输入验证码'),
+            el(doc, 'div', { class: 'sub' }, '验证码已发送到你的其他设备，请输入以继续。')],
             [fields, msg,
-                el(doc, 'div', { class: 'note' }, 'No code? Apple shows it on your other devices signed in to this Apple Account, and a code can also be read in Settings > your name > Sign-In & Security on an iPhone or iPad. Apple only sends a new code after a new sign-in.')],
-            [button('Cancel', { onClick: cancel }), primary],
+                el(doc, 'div', { class: 'note' }, '没有收到验证码？已登录此 Apple 账户的其他设备上会显示验证码，也可以在 iPhone 或 iPad 的“设置 > 你的姓名 > 登录与安全性”中查看。Apple 只会在新的登录尝试后发送新验证码。')],
+            [button('取消', { onClick: cancel }), primary],
         );
         primary.disabled = true;
         inputs[0].focus();
@@ -267,7 +267,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
     async function submitCodeNow() {
         if (busy || !ready()) return;
         setMessage('');
-        setBusy(true, 'Verifying…');
+        setBusy(true, '正在验证…');
         // Mark the challenge answered before the request: Apple's re-ask can arrive
         // over SSE before the POST resolves.
         submittedId = challengeId;
@@ -276,7 +276,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
         if (view !== 'code' || ok) return;
         submittedId = null;
         setBusy(false);
-        setMessage('Could not send the code. Try again.', true);
+        setMessage('无法发送验证码，请重试。', true);
     }
 
     function wrongCode() {
@@ -285,7 +285,7 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
         for (const i of inputs) i.value = '';
         primary.disabled = true;
         inputs[0]?.focus();
-        setMessage('Incorrect code. Enter the new code sent to your devices.', true);
+        setMessage('验证码不正确。请输入发送到你设备上的新验证码。', true);
         dlg.classList.remove('shake'); void dlg.offsetWidth; dlg.classList.add('shake');
     }
 
@@ -320,12 +320,12 @@ export function createAccountSheet({ signIn, submitCode, onDone = () => { }, onC
             case 'retry': wrongCode(); break;
             case 'close': close(); onDone(); break;
             case 'expired':
-                showSignIn(snap?.failure?.message || snap?.message || 'The sign-in ended before the code was accepted. Sign in again.', { failure: snap?.failure });
+                showSignIn(snap?.failure?.message || snap?.message || '登录在验证码被接受前已结束，请重新登录。', { failure: snap?.failure });
                 break;
             case 'failed':
                 if (!busy) break; // a stale failure from an earlier attempt, nothing submitted now
-                if (view === 'signin') { setBusy(false); setMessage(snap?.failure?.message || snap?.message || 'Could not sign in. Check your Apple Account and password.', true, snap?.failure); }
-                else showSignIn(snap?.failure?.message || snap?.message || 'Sign-in failed. Try again.', { failure: snap?.failure });
+                if (view === 'signin') { setBusy(false); setMessage(snap?.failure?.message || snap?.message || '无法登录。请检查你的 Apple 账户和密码。', true, snap?.failure); }
+                else showSignIn(snap?.failure?.message || snap?.message || '登录失败，请重试。', { failure: snap?.failure });
                 break;
         }
     }

@@ -1276,16 +1276,16 @@ function _showQualityPopup(anchorEl) {
     // macOS Music app tooltip style: title + single detail line
     let title = '', detail = '';
     if (spatialAudio === 'binaural-lossless') {
-        title  = 'Spatial Audio';
-        detail = 'Dolby Atmos · Lossless Binaural';
+        title  = '空间音频';
+        detail = '杜比全景声 · 无损双耳';
     } else if (spatialAudio === 'binaural') {
-        title  = 'Spatial Audio';
-        detail = 'Dolby Atmos · Binaural';
+        title  = '空间音频';
+        detail = '杜比全景声 · 双耳';
     } else if (codec === 'alac') {
         const hiRes = sampleRate > 48000 || bitDepth > 16;
         const khz   = sampleRate ? `${(sampleRate / 1000).toFixed(sampleRate % 1000 ? 1 : 0)} kHz` : '';
         const bits  = bitDepth && bitDepth > 16 ? `${bitDepth}-bit ` : '';
-        title  = hiRes ? 'Hi-Res Lossless' : 'Lossless';
+        title  = hiRes ? '高解析无损' : '无损';
         detail = `${bits}${khz} ALAC`.trim();
     }
 
@@ -1327,12 +1327,12 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
     let color, isHiRes = false, isSpatial = false, label = '';
     if (spatialAudio === 'binaural-lossless' || spatialAudio === 'binaural') {
         color    = '#bf5af2';
-        label    = 'SPATIAL AUDIO';
+        label    = '空间音频';
         isSpatial = true;
     } else if (codec === 'alac') {
         isHiRes  = sampleRate > 48000 || bitDepth > 16;
         color    = '#30d158';
-        label    = isHiRes ? 'HI-RES' : '';
+        label    = isHiRes ? '高解析' : '';
     } else {
         if (badge) badge.style.display = 'none';
         document.getElementById('kapple-quality-popup')?.style && (document.getElementById('kapple-quality-popup').style.display = 'none');
@@ -1414,10 +1414,10 @@ function showQualityBadge(codec, sampleRate, bitDepth, spatialAudio) {
     function _npContent() {
         const { codec, sampleRate, bitDepth, spatialAudio } = _qualityBadgeInfo;
         if (spatialAudio === 'binaural-lossless' || spatialAudio === 'binaural')
-            return { show: true, label: 'Spatial Audio', icon: false };
+            return { show: true, label: '空间音频', icon: false };
         if (codec === 'alac') {
             const hi = sampleRate > 48000 || bitDepth > 16;
-            return { show: true, label: hi ? 'Hi-Res Lossless' : 'Lossless', icon: true };
+            return { show: true, label: hi ? '高解析无损' : '无损', icon: true };
         }
         return { show: false };
     }
@@ -2077,7 +2077,7 @@ async function startMVPipeline() {
             const trackEl = document.createElement('track');
             trackEl.kind = 'subtitles';
             trackEl.srclang = 'en';
-            trackEl.label = 'Lyrics';
+            trackEl.label = '歌词';
             trackEl.src = url;
             trackEl.default = true;
             myVid.appendChild(trackEl);
@@ -2642,7 +2642,7 @@ async function startMVPipeline() {
     const _playStateEl = myVid;
     const _syncPlayIcon = () => {
         _mvPlayBtn.innerHTML = _playStateEl.paused ? _svgPlay : _svgPause;
-        _mvPlayBtn.setAttribute('aria-label', _playStateEl.paused ? 'Play' : 'Pause');
+        _mvPlayBtn.setAttribute('aria-label', _playStateEl.paused ? '播放' : '暂停');
     };
     _playStateEl.addEventListener('play',  _syncPlayIcon);
     _playStateEl.addEventListener('pause', _syncPlayIcon);
@@ -5381,7 +5381,7 @@ function _resumeShowChip(mk, saved) {
     txt.style.cssText = 'flex:1;min-width:0;';
     const pos = `${Math.floor(saved.positionSec / 60)}:${String(saved.positionSec % 60).padStart(2, '0')}`;
     const queueLen = (saved.containers || []).reduce((n, c) => n + (c.items?.length || 0), 0);
-    const label = queueLen > 1 ? `Resume from ${pos} · ${queueLen} tracks` : `Resume from ${pos}`;
+    const label = queueLen > 1 ? `继续播放 ${pos} · ${queueLen} 首曲目` : `继续播放 ${pos}`;
     txt.innerHTML =
         `<div style="font-size:11px;color:rgba(255,255,255,0.45);margin-bottom:2px;">${label}</div>` +
         `<div style="font-size:13px;color:#fff;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_histEscape(saved.name)}</div>` +
@@ -6202,37 +6202,37 @@ window.kappleBridge?.onUpdateAvailable?.((info) => {
     const ver = info.latestVersion || '';
     if (info.ready) {
         _toastActive = false;
-        _showUpdateToast(`v${ver} ready to install`, 'Restart', () => {
+        _showUpdateToast(`v${ver} 已可安装`, '重启', () => {
             window.kappleBridge?.updaterApply?.();
-        }, 'Later', () => { _dismissedUpdateVer = ver; });
+        }, '稍后', () => { _dismissedUpdateVer = ver; });
         return;
     }
     if (_dismissedUpdateVer === ver) return;
     const directOpen = info.isDev || !info.assetUrl;
-    _showUpdateToast(`Update v${ver} available`, 'Update', (btn) => {
+    _showUpdateToast(`有可用更新 v${ver} 可安装`, '更新', (btn) => {
         if (directOpen) {
-            btn.textContent = 'Opening…';
+            btn.textContent = '正在打开…';
             window.kappleBridge?.updaterApply?.();
             return;
         }
         _toastActive = true;
-        btn.textContent = 'Starting…';
+        btn.textContent = '正在启动…';
         window.kappleBridge?.updaterDownload?.();
-    }, 'Not now', () => { _toastActive = false; _dismissedUpdateVer = ver; });
+    }, '暂不', () => { _toastActive = false; _dismissedUpdateVer = ver; });
 });
 window.kappleBridge?.onUpdateStatus?.((st) => {
     if (!_toastActive) return;
     if (st?.status === 'downloading') {
-        _showUpdateToast(`Downloading v${st.version || ''} (${st.percent || 0}%)…`, null, null, null, () => {
+        _showUpdateToast(`正在后台下载 v${st.version || ''} (${st.percent || 0}%）…`, null, null, null, () => {
             _toastActive = false;
             _dismissedUpdateVer = st.version || _dismissedUpdateVer;
         });
     } else if (st?.status === 'error') {
-        _showUpdateToast('Update failed', 'Retry', (btn) => {
+        _showUpdateToast('更新失败', '重试', (btn) => {
             _toastActive = true;
-            btn.textContent = 'Retrying…';
+            btn.textContent = '正在重试…';
             window.kappleBridge?.updaterDownload?.();
-        }, 'Dismiss', () => { _toastActive = false; });
+        }, '忽略', () => { _toastActive = false; });
     }
 });
 
@@ -6279,12 +6279,12 @@ async function _toggleLove() {
                     { fetchOptions: { method: 'PUT', body: JSON.stringify({ type: 'rating', attributes: { value: 1 } }) } }).catch(() => {});
             }
         }
-        _kappleToast(loved ? '♥  Loved' : 'Removed from Favourites');
+        _kappleToast(loved ? '♥ 已喜爱' : '已取消喜爱');
         _reemitMpris?.(); // push the new rating to the desktop applet
         _pushMiniStateRef?.();
     } catch (e) {
         console.warn('[Kapple Music Love] toggle failed:', e?.message);
-        _kappleToast('Could not update Favourite');
+        _kappleToast('无法更新“喜爱”');
     }
 }
 
@@ -6294,18 +6294,18 @@ let _hotkeysEnabled = true; // pref 'hotkeysEnabled' (default on)
 // Action list drives both the handler and the settings submenu. `e.key` values
 // are stored per action; letters are matched case-insensitively.
 const _HOTKEY_ACTIONS = [
-    { id: 'playPause',   label: 'Play / Pause',   def: ' ' },
-    { id: 'seekForward', label: 'Seek forward 10s', def: 'ArrowRight' },
-    { id: 'seekBack',    label: 'Seek back 10s',  def: 'ArrowLeft' },
-    { id: 'volUp',       label: 'Volume up',      def: 'ArrowUp' },
-    { id: 'volDown',     label: 'Volume down',    def: 'ArrowDown' },
-    { id: 'love',        label: 'Love / Favourite', def: 'l' },
+    { id: 'playPause',   label: '播放 / 暂停',   def: ' ' },
+    { id: 'seekForward', label: '快进 10 秒', def: 'ArrowRight' },
+    { id: 'seekBack',    label: '快退 10 秒',  def: 'ArrowLeft' },
+    { id: 'volUp',       label: '音量增大',      def: 'ArrowUp' },
+    { id: 'volDown',     label: '音量减小',    def: 'ArrowDown' },
+    { id: 'love',        label: '喜爱 / 收藏', def: 'l' },
 ];
 let _hotkeyBindings = Object.fromEntries(_HOTKEY_ACTIONS.map(a => [a.id, a.def]));
 
 // Human-readable label for a stored key value.
 function _hotkeyKeyLabel(k) {
-    if (k === ' ') return 'Space';
+    if (k === ' ') return '空格';
     const map = { ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc' };
     if (map[k]) return map[k];
     return k.length === 1 ? k.toUpperCase() : k;
@@ -6332,7 +6332,7 @@ function _hotkeyAdjustVolume(delta) {
     if (!a) return;
     const v = Math.max(0, Math.min(1, (a.volume ?? 1) + delta));
     try { a.volume = v; } catch (_) {}
-    _kappleToast(`Volume ${Math.round(v * 100)}%`);
+    _kappleToast(`音量 ${Math.round(v * 100)}%`);
 }
 
 function _hotkeyRun(action) {
@@ -6404,7 +6404,7 @@ function _histRender() {
     // Event delegation listener lives on the section div (set once in _histInject).
     section.innerHTML = `
         <div class="kapple-hs-header">
-            <span class="kapple-hs-title">History</span>
+            <span class="kapple-hs-title">历史记录</span>
         </div>
         <div class="kapple-hs-list">
         ${_queueHistory.slice(0, 30).map(h => `
@@ -7030,7 +7030,7 @@ async function setup() {
                 await mk.setQueue(desc).catch(() => {});
                 await mk.changeToMediaAtIndex(0).catch(() => {});
             } else if (songIdx >= 0 && songIds.length !== allIds.length) {
-                console.log('[Kapple Music] _kappleGoto mixed session — songs only, idx=' + songIdx + ' of ' + songIds.length);
+                console.log('[Kapple Music] _kappleGoto mixed session — songs only, idx=' + songIdx + ' 位 / 共 ' + songIds.length);
                 _kappleGotoTarget = songIdx;
                 _kappleGotoTargetId = targetSongId ?? null;
                 await mk.setQueue({ songs: songIds }).catch(() => {});
@@ -7680,7 +7680,7 @@ async function setup() {
                         const tracks = result?.tracks || [];
                         const catalogIds = tracks.map(t => t.cid).filter(id => id && /^\d{6,}$/.test(id));
                         if (catalogIds.length > 0) {
-                            if (_DEBUG) console.log('[MK-DBG AAC] albums → local cache: ' + catalogIds.length + ' tracks');
+                            if (_DEBUG) console.log('[MK-DBG AAC] albums → local cache: ' + catalogIds.length + ' 首曲目');
                             const startCid = startWithLid
                                 ? (tracks.find(t => t.lid === startWithLid) || {}).cid
                                 : (_pendingExternalClickCatalogId || null);
@@ -7780,7 +7780,7 @@ async function setup() {
                         return albumFetch.then(items => {
                             const trackIds = items.map(item => item?.id).filter(id => id && /^\d{6,}$/.test(id));
                             if (trackIds.length > 0) {
-                                if (_DEBUG) console.log('[MK-DBG AAC] album resolved: ' + trackIds.length + ' tracks');
+                                if (_DEBUG) console.log('[MK-DBG AAC] album resolved: ' + trackIds.length + ' 首曲目');
                                 return _aacOwnedGoto(trackIds, trackIds[0], 'albums/catalog');
                             }
                             if (_DEBUG) console.log('[MK-DBG AAC] album fetch empty, passthrough');
@@ -9225,7 +9225,7 @@ window.kappleGetQueueInfo = function () {
 
     // ── Apple Account section (self-contained, mutates its own body) ─────
     function buildAccountSection(drm, onRefresh) {
-        const { wrap, body } = makeSection('Apple Account');
+        const { wrap, body } = makeSection('Apple 账户');
         const mk = window.MusicKit?.getInstance?.();
         const isMkAuthorized = Boolean(mk?.isAuthorized || mk?.authorizationStatus === 3 || mk?.musicUserToken);
         const drmState = drm?.state ?? drm ?? {};
@@ -9243,47 +9243,47 @@ window.kappleGetQueueInfo = function () {
             text.style.cssText = 'flex:1;';
             const main = document.createElement('div');
             main.style.cssText = FF + 'font-size:13px;color:rgba(255,255,255,0.85);';
-            main.textContent = isSignedIn ? 'Signed in to Apple Music' : 'Not signed in';
+            main.textContent = isSignedIn ? '已登录 Apple Music' : '未登录';
             if (isSignedIn) {
                 // Which account: the email saved when Apple accepted the sign-in.
-                window.kappleBridge?.drmSavedEmail?.().then(e => { if (e) main.textContent = `Signed in as ${e}`; }).catch(() => {});
+                window.kappleBridge?.drmSavedEmail?.().then(e => { if (e) main.textContent = `已登录：${e}`; }).catch(() => {});
             }
             text.appendChild(main);
             const sub = document.createElement('div');
             sub.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.38);margin-top:2px;';
             if (isSignedIn) {
                 sub.textContent = isLosslessReady
-                    ? 'Full library access and lossless ALAC playback active.'
-                    : 'Library access active. One-time sign-in required for lossless ALAC.';
+                    ? '曲库访问与无损 ALAC 播放均已启用。'
+                    : '曲库访问已启用。无损 ALAC 需要一次性登录。';
             } else {
-                sub.textContent = 'Sign in with your Apple Account to access your music library and recommendations.';
+                sub.textContent = '使用 Apple 账户登录，以访问你的音乐曲库和推荐内容。';
             }
             text.appendChild(sub);
             row.appendChild(text);
 
-            const btn = makeBtn(isSignedIn ? 'Sign Out' : 'Sign In…');
+            const btn = makeBtn(isSignedIn ? '退出登录' : '登录…');
             btn.onclick = isSignedIn
                 ? async () => {
                     btn.disabled = true;
-                    btn.textContent = 'Signing out…';
+                    btn.textContent = '正在退出登录…';
                     try {
                         await window.MusicKit?.getInstance?.()?.unauthorize?.();
                     } catch (_) {}
                     try {
-                        await runSignOut('account', btn, 'Signing out…');
+                        await runSignOut('account', btn, '正在退出登录…');
                     } catch (_) {}
                     onRefresh();
                 }
                 : async () => {
                     btn.disabled = true;
-                    btn.textContent = 'Opening Sign In…';
+                    btn.textContent = '正在打开登录…';
                     try {
                         await window.MusicKit?.getInstance?.()?.authorize?.();
                     } catch (err) {
                         console.warn('[Kapple Music] Authorization error:', err);
                     } finally {
                         btn.disabled = false;
-                        btn.textContent = 'Sign In…';
+                        btn.textContent = '登录…';
                         onRefresh();
                     }
                 };
@@ -9295,8 +9295,8 @@ window.kappleGetQueueInfo = function () {
                 losslessRow.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 0 10px 18px;border-top:0.5px solid rgba(255,255,255,0.07);';
                 const llText = document.createElement('div');
                 llText.style.cssText = FF + 'flex:1;font-size:11px;color:rgba(255,255,255,0.5);';
-                llText.textContent = 'One-time Apple activation needed for Lossless (ALAC) on Linux.';
-                const llBtn = makeBtn('Enable Lossless…');
+                llText.textContent = '在 Linux 上使用无损（ALAC）需要一次性激活 Apple 账户。';
+                const llBtn = makeBtn('启用无损…');
                 llBtn.style.fontSize = '12px';
                 llBtn.style.padding = '4px 10px';
                 llBtn.onclick = () => {
@@ -9312,21 +9312,21 @@ window.kappleGetQueueInfo = function () {
                 forgetRow.style.cssText = 'display:flex;align-items:center;gap:10px;padding:0 0 11px 18px;';
                 const forgetText = document.createElement('div');
                 forgetText.style.cssText = FF + 'flex:1;font-size:11px;color:rgba(255,255,255,0.38);';
-                forgetText.textContent = 'Forget this device: Apple will treat this computer as new on next sign-in.';
-                const forget = makeBtn('Forget This Device…');
+                forgetText.textContent = '忘记此设备：下次登录时 Apple 会将这台电脑视为新设备。';
+                const forget = makeBtn('忘记此设备…');
                 forget.style.fontSize = '12px';
                 forget.style.padding = '4px 10px';
                 let armed = false;
                 forget.onclick = () => {
                     if (!armed) {
                         armed = true;
-                        forget.textContent = 'Forget Device';
+                        forget.textContent = '忘记设备';
                         forget.style.background = '#fc3c44';
                         forget.onmouseenter = forget.onmouseleave = null;
-                        forgetText.textContent = 'The next sign-in will ask for a verification code. Click again to confirm.';
+                        forgetText.textContent = '下次登录将要求输入验证码。再次点击以确认。';
                         return;
                     }
-                    runSignOut('device', forget, 'Forgetting…');
+                    runSignOut('device', forget, '正在忘记…');
                 };
                 forgetRow.append(forgetText, forget);
                 body.appendChild(forgetRow);
@@ -9432,7 +9432,7 @@ window.kappleGetQueueInfo = function () {
     function _kappleMiniBtn(onClick) {
         const b = document.createElement('button');
         b.innerHTML = _svgReset;
-        b.title = 'Reset to default';
+        b.title = '恢复默认';
         b.style.cssText = FF + 'width:22px;height:22px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;' +
             'background:rgba(255,255,255,0.06);border:0.5px solid rgba(255,255,255,0.12);border-radius:5px;' +
             'color:rgba(255,255,255,0.35);cursor:pointer;transition:all 0.15s;';
@@ -9546,7 +9546,7 @@ window.kappleGetQueueInfo = function () {
     // Windows blur theme: a per-window host-backdrop Gaussian, with every control persisted by the main process.
     function _kappleRenderAcrylicControls(container, info) {
         container.innerHTML = '';
-        const THEME_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
+        const THEME_LABELS = { system: '跟随系统', light: '浅色', dark: '深色' };
         const cur = { ...info };
         const send = patch => { Object.assign(cur, patch); window.kappleBridge.setAcrylic(patch); };
         const selectCss = FF + 'min-width:150px;padding:5px 8px;border-radius:6px;border:0.5px solid rgba(255,255,255,0.2);' +
@@ -9586,14 +9586,14 @@ window.kappleGetQueueInfo = function () {
         const noiseSl = slider(cur.noise, v => send({ noise: v }), { max: 0.1, step: 0.002, format: v => `${(v * 100).toFixed(1)}%` });
         const tintSl = slider(cur.tintOpacity, v => send({ tintOpacity: v }));
         const lumSl = slider(cur.lumOpacity, v => send({ lumOpacity: v }));
-        container.appendChild(makeRow('Blur radius', blurSl, 'Gaussian radius follows a gentle curve; zero leaves the backdrop clear', false));
-        container.appendChild(makeRow('Saturation', saturationSl, 'Color intensity of the blurred host backdrop', false));
-        container.appendChild(makeRow('Noise', noiseSl, 'Fine grain on the glass; fades with the blur', false));
-        container.appendChild(makeRow('Theme', themeSel, 'Light or dark luminosity tint; System follows Windows', false));
-        container.appendChild(makeRow('Tint color', color, null, false));
-        container.appendChild(makeRow('Tint opacity', tintSl, 'Colour laid over the material', false));
-        container.appendChild(makeRow('Luminosity opacity', lumSl, 'Theme-coloured layer under the tint; 1 hides the material', false));
-        const reset = makeBtn('Reset');
+        container.appendChild(makeRow('模糊半径', blurSl, '高斯模糊半径随强度平缓变化；0 表示背景完全清晰', false));
+        container.appendChild(makeRow('饱和度', saturationSl, '模糊桌面背景的色彩强度', false));
+        container.appendChild(makeRow('噪点', noiseSl, '玻璃上的细微颗粒感，随模糊增强而减弱', false));
+        container.appendChild(makeRow('主题', themeSel, '浅色或深色外观；跟随系统设置', false));
+        container.appendChild(makeRow('着色颜色', color, null, false));
+        container.appendChild(makeRow('着色不透明度', tintSl, '叠加在材质上的颜色', false));
+        container.appendChild(makeRow('明暗层不透明度', lumSl, '着色层下方的主题色层；设为 1 会遮住材质', false));
+        const reset = makeBtn('恢复默认');
         reset.style.cssText += 'margin:10px 0;display:block;';
         reset.onclick = async () => {
             const d = await window.kappleBridge.setAcrylic({ ...info.defaults });
@@ -9610,11 +9610,11 @@ window.kappleGetQueueInfo = function () {
         container.innerHTML = '';
         const pal = st.curPalette || thInfo.defaultPalette || {};
         const paletteKeys = [
-            { key: 'bgColor', label: 'Background' },
-            { key: 'accent', label: 'Accent' },
-            { key: 'navBg', label: 'Sidebar' },
-            { key: 'navBorder', label: 'Border' },
-            { key: 'accentActive', label: 'Active' },
+            { key: 'bgColor', label: '背景' },
+            { key: 'accent', label: '强调色' },
+            { key: 'navBg', label: '侧边栏' },
+            { key: 'navBorder', label: '边框' },
+            { key: 'accentActive', label: '激活态' },
         ];
         const grid = document.createElement('div');
         grid.style.cssText = 'display:grid;grid-template-columns:repeat(5,1fr);gap:8px;padding:12px 0;border-bottom:0.5px solid rgba(255,255,255,0.07);';
@@ -9642,7 +9642,7 @@ window.kappleGetQueueInfo = function () {
             grid.appendChild(cell);
         });
         container.appendChild(grid);
-        const resetBtn = makeBtn('Reset to Apple Music');
+        const resetBtn = makeBtn('恢复为 Apple Music 默认');
         resetBtn.style.cssText += 'margin:10px 0;display:block;';
         resetBtn.onclick = async () => {
             const newPal = await window.kappleBridge.resetThemePalette();
@@ -9651,7 +9651,7 @@ window.kappleGetQueueInfo = function () {
         container.appendChild(resetBtn);
         const presH = document.createElement('div');
         presH.style.cssText = FF+'font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.4);margin:12px 0 6px;';
-        presH.textContent = 'Presets';
+        presH.textContent = '预设';
         container.appendChild(presH);
         const presetList = document.createElement('div');
         presetList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;min-height:24px;margin-bottom:10px;';
@@ -9660,7 +9660,7 @@ window.kappleGetQueueInfo = function () {
             if (!st.thPresets.length) {
                 const none = document.createElement('span');
                 none.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.25);';
-                none.textContent = 'No saved presets';
+                none.textContent = '暂无已保存的预设';
                 presetList.appendChild(none);
                 return;
             }
@@ -9695,16 +9695,16 @@ window.kappleGetQueueInfo = function () {
         actRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;padding-bottom:12px;align-items:center;';
         const saveNameInput = document.createElement('input');
         saveNameInput.type = 'text';
-        saveNameInput.placeholder = 'Preset name…';
+        saveNameInput.placeholder = '预设名称…';
         saveNameInput.style.cssText = FF + 'display:none;padding:4px 8px;border-radius:6px;border:none;font-size:12px;background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);width:110px;';
-        const saveBtn = makeBtn('Save preset');
+        const saveBtn = makeBtn('保存预设');
         saveBtn.onclick = () => {
             const showing = saveNameInput.style.display !== 'none';
             saveNameInput.style.display = showing ? 'none' : 'inline-block';
             if (!showing) { saveNameInput.value = ''; saveNameInput.focus(); }
         };
         const saveConfirmBtn = makeBtn('✓');
-        saveConfirmBtn.title = 'Confirm save';
+        saveConfirmBtn.title = '确认保存';
         saveConfirmBtn.style.cssText += 'display:none;padding:4px 9px;';
         const doSave = async () => {
             const name = saveNameInput.value.trim();
@@ -9717,19 +9717,19 @@ window.kappleGetQueueInfo = function () {
             }
             saveNameInput.style.display = 'none';
             saveConfirmBtn.style.display = 'none';
-            saveBtn.textContent = 'Save preset';
+            saveBtn.textContent = '保存预设';
         };
         saveConfirmBtn.onclick = doSave;
         saveNameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSave(); if (e.key === 'Escape') { saveNameInput.style.display = 'none'; saveConfirmBtn.style.display = 'none'; } });
         saveNameInput.addEventListener('input', () => {
             saveConfirmBtn.style.display = saveNameInput.value.trim() ? 'inline-block' : 'none';
         });
-        const exportBtn = makeBtn('Export');
+        const exportBtn = makeBtn('导出');
         exportBtn.onclick = async () => {
-            const name = prompt('Preset name to export (leave blank for current palette):') || 'current';
+            const name = prompt('要导出的预设名称（留空则使用当前配色）：') || 'current';
             await window.kappleBridge.exportThemePreset(name);
         };
-        const importBtn = makeBtn('Import');
+        const importBtn = makeBtn('导入');
         importBtn.onclick = async () => {
             const preset = await window.kappleBridge.importThemePreset();
             if (preset) {
@@ -9748,10 +9748,10 @@ window.kappleGetQueueInfo = function () {
         'release_date','releasedate','isrc','id','song_id','url_artist','urlartist',
     ]);
     const _DL_EX = {
-        album_artist: 'Artist Name', artist: 'Artist Name', album: 'Album Title',
-        year: '2024', codec: 'alac', quality: 'Lossless', url_artist: 'artist-name',
+        album_artist: '艺人名', artist: '艺人名', album: '专辑标题',
+        year: '2024', codec: 'alac', quality: '无损', url_artist: 'artist-name',
         'track_number:02d': '01', track_number: '1', disc_number: '1',
-        title: 'Song Title', tag: '[E]', ext: 'm4a',
+        title: '歌曲标题', tag: '[E]', ext: 'm4a',
         id: '1234567890', isrc: 'USRC12345678', release_date: '2024-01-15',
     };
 
@@ -9814,7 +9814,7 @@ window.kappleGetQueueInfo = function () {
         const unknown = matches
             .map(m => m.match(/\{([^}:]+)/)[1].toLowerCase())
             .filter(n => !_DL_KNOWN_VARS.has(n));
-        return unknown.length ? `Unknown variables: ${unknown.map(n => '{'+n+'}').join(', ')}` : '';
+        return unknown.length ? `未知变量：${unknown.map(n => '{'+n+'}').join(', ')}` : '';
     };
 
     const _dlRenderTemplate = val =>
@@ -9830,10 +9830,10 @@ window.kappleGetQueueInfo = function () {
         customLbl.style.cssText = FF + 'display:inline-flex;align-items:center;gap:6px;color:rgba(255,255,255,0.4);font-size:11px;flex-shrink:0;';
         const _customToggleEl = _kappleIOSToggle(isCustom, () => syncMode && syncMode());
         const customCb = _customToggleEl._cb;
-        customLbl.append(_customToggleEl, document.createTextNode('Custom'));
+        customLbl.append(_customToggleEl, document.createTextNode('自定义'));
         const resetBtn = document.createElement('button');
-        resetBtn.textContent = 'Reset';
-        resetBtn.title = 'Restore default';
+        resetBtn.textContent = '恢复默认';
+        resetBtn.title = '恢复默认';
         resetBtn.style.cssText = FF + 'padding:2px 8px;background:rgba(255,255,255,0.06);border:0.5px solid rgba(255,255,255,0.12);border-radius:5px;color:rgba(255,255,255,0.38);font-size:10.5px;cursor:pointer;flex-shrink:0;transition:all 0.15s;';
         resetBtn.onmouseenter = () => { resetBtn.style.background = 'rgba(255,255,255,0.12)'; resetBtn.style.color = 'rgba(255,255,255,0.7)'; };
         resetBtn.onmouseleave = () => { resetBtn.style.background = 'rgba(255,255,255,0.06)'; resetBtn.style.color = 'rgba(255,255,255,0.38)'; };
@@ -9867,7 +9867,7 @@ window.kappleGetQueueInfo = function () {
                 exampleEl.textContent = '';
             } else {
                 validMsg.style.color = '#30d158';
-                validMsg.textContent = val ? '✓ Valid' : '';
+                validMsg.textContent = val ? '✓ 有效' : '';
                 customInp.style.borderColor = val ? 'rgba(48,209,88,0.4)' : 'rgba(255,255,255,0.15)';
                 window.kappleBridge?.setTweak(prefKey, val);
                 exampleEl.textContent = val ? (_dlRenderTemplate(val) + (suffix || '')) : '';
@@ -9907,7 +9907,7 @@ window.kappleGetQueueInfo = function () {
     // ── Section builders ────────────────────────────────────────────────────
 
     function _buildEngineStatusSection(drm) {
-        const { wrap, body: stBody } = makeSection('Engine Status');
+        const { wrap, body: stBody } = makeSection('引擎状态');
         function spinner() {
             const s = document.createElement('span');
             s.className = '_kapple-spinner';
@@ -9926,19 +9926,19 @@ window.kappleGetQueueInfo = function () {
             const sessLoading = !sessOk && procLoading;
 
             const fpStatusOk = fpOk ? true : (fp === 'unknown' && procOk ? 'idle' : false);
-            const fpText = fpOk ? 'ready' : (fp === 'unknown' && procOk ? 'not activated' : fp);
+            const fpText = fpOk ? 'ready' : (fp === 'unknown' && procOk ? '未激活' : fp);
             const sessStatusOk = sessOk ? true : (procOk ? 'idle' : false);
-            const sessText = cbcs ? 'active (cbcs)' : fpOk ? 'valid' : (d ? (procOk ? 'not activated' : 'none') : 'waiting');
+            const sessText = cbcs ? 'active (cbcs)' : fpOk ? 'valid' : (d ? (procOk ? '未激活' : 'none') : 'waiting');
 
             const backend = d?.backend?.selected
                 ? d.backend.selected[0].toUpperCase() + d.backend.selected.slice(1)
-                : (d ? 'Local Engine' : 'Offline / Starting…');
+                : (d ? '本地引擎' : '离线 / 启动中…');
             return [
-                { label: 'DRM process', ok: procOk, loading: procLoading, text: proc },
+                { label: 'DRM 进程', ok: procOk, loading: procLoading, text: proc },
                 { label: 'FairPlay',    ok: fpStatusOk, loading: fpLoading, text: fpText },
-                { label: 'Session',     ok: sessStatusOk, loading: sessLoading, text: sessText,
-                  subtitle: 'Authentication lease with Apple servers' },
-                { label: 'Backend',     text: backend, noDot: true },
+                { label: '会话',     ok: sessStatusOk, loading: sessLoading, text: sessText,
+                  subtitle: '与 Apple 服务器进行认证租约' },
+                { label: '后端',     text: backend, noDot: true },
             ];
         }
         function applyStatusRow(v, { ok, loading, text, noDot }) {
@@ -9956,7 +9956,7 @@ window.kappleGetQueueInfo = function () {
         });
         const refreshRow = document.createElement('div');
         refreshRow.style.cssText = 'padding:10px 0;border-top:0.5px solid rgba(255,255,255,0.07);margin-top:2px;';
-        const refreshBtn = makeBtn('Refresh');
+        const refreshBtn = makeBtn('刷新');
         refreshBtn.onclick = () => openSettings();
         refreshRow.appendChild(refreshBtn);
         stBody.appendChild(refreshRow);
@@ -9979,10 +9979,10 @@ window.kappleGetQueueInfo = function () {
     }
 
     function _buildDisplaySection(prefs) {
-        const { wrap, body: dBody } = makeSection('Display');
+        const { wrap, body: dBody } = makeSection('显示');
         const RST = FF+'border:none;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.45);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;margin-left:6px;flex-shrink:0;';
         function makeResetBtn(label, onClick) {
-            const b = document.createElement('button'); b.title = `Reset ${label}`; b.innerHTML = _svgReset; b.style.cssText = RST;
+            const b = document.createElement('button'); b.title = `重置${label}`; b.innerHTML = _svgReset; b.style.cssText = RST;
             b.onmouseenter = () => b.style.color = 'rgba(255,255,255,0.8)';
             b.onmouseleave = () => b.style.color = 'rgba(255,255,255,0.45)';
             b.onclick = onClick; return b;
@@ -9997,8 +9997,8 @@ window.kappleGetQueueInfo = function () {
         const blurR = document.createElement('div');
         blurR.style.cssText = 'display:flex;align-items:center;flex:1;';
         blurR.appendChild(blurSl); blurR.appendChild(blurVal);
-        blurR.appendChild(makeResetBtn('glass blur', () => { blurSl.value = GLASS.blur.def; blurVal.textContent = `${GLASS.blur.def}px`; window.kappleBridge.setGlassBlur(GLASS.blur.def); }));
-        dBody.appendChild(makeRow('Glass blur', blurR, 'Sidebar and UI element blur intensity', false));
+        blurR.appendChild(makeResetBtn('玻璃模糊', () => { blurSl.value = GLASS.blur.def; blurVal.textContent = `${GLASS.blur.def}px`; window.kappleBridge.setGlassBlur(GLASS.blur.def); }));
+        dBody.appendChild(makeRow('玻璃模糊', blurR, '侧边栏及界面元素的模糊强度', false));
         const bgBlurVal = document.createElement('span');
         bgBlurVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);width:38px;text-align:right;';
         bgBlurVal.textContent = `${prefs.bgBlur ?? 18}px`;
@@ -10009,9 +10009,9 @@ window.kappleGetQueueInfo = function () {
         const bgBlurR = document.createElement('div');
         bgBlurR.style.cssText = 'display:flex;align-items:center;flex:1;';
         bgBlurR.appendChild(bgBlurSl); bgBlurR.appendChild(bgBlurVal);
-        bgBlurR.appendChild(makeResetBtn('background blur', () => { bgBlurSl.value = 18; bgBlurVal.textContent = '18px'; window.kappleBridge.setBgBlur(18); }));
+        bgBlurR.appendChild(makeResetBtn('背景模糊', () => { bgBlurSl.value = 18; bgBlurVal.textContent = '18px'; window.kappleBridge.setBgBlur(18); }));
         // Windows blurs with the acrylic window (Theme settings), not a wallpaper image.
-        if (window.kappleBridge.platform !== 'win32') dBody.appendChild(makeRow('Background blur', bgBlurR, 'Wallpaper blur (requires a wallpaper to be set)', false));
+        if (window.kappleBridge.platform !== 'win32') dBody.appendChild(makeRow('背景模糊', bgBlurR, '壁纸模糊（需要先设置壁纸）', false));
         // Sidebar opacity edits a different stored value in each theme (engine/sidebar-glass.js): the accent
         // theme's sidebar colour, or the blur theme's veil. The slider follows the theme, so its range, value,
         // default and hint change with it; main.mjs applies the same rule when the value arrives.
@@ -10024,7 +10024,7 @@ window.kappleGetQueueInfo = function () {
         let navMode = document.body.getAttribute('data-kapple-mode') || 'blur';
         const navOpR = document.createElement('div');
         navOpR.style.cssText = 'display:flex;align-items:center;flex:1;';
-        const navOpRow = makeRow('Sidebar opacity', navOpR, sidebarOpacityControl(navMode).hint, false);
+        const navOpRow = makeRow('侧边栏不透明度', navOpR, sidebarOpacityControl(navMode).hint, false);
         const navOpHint = navOpRow.firstChild.children[1];
         function showNavOpacity() {
             const c = sidebarOpacityControl(navMode);
@@ -10042,7 +10042,7 @@ window.kappleGetQueueInfo = function () {
         }
         navOpSl.oninput = () => setNavOpacity(navOpSl.value);
         navOpR.appendChild(navOpSl); navOpR.appendChild(navOpVal);
-        navOpR.appendChild(makeResetBtn('sidebar opacity', () => setNavOpacity(sidebarOpacityControl(navMode).def)));
+        navOpR.appendChild(makeResetBtn('侧边栏不透明度', () => setNavOpacity(sidebarOpacityControl(navMode).def)));
         showNavOpacity();
         // The Theme section announces a mode change; the resolved mode (which also depends on the desktop) comes from main.
         const onThemeMode = (e) => {
@@ -10062,23 +10062,23 @@ window.kappleGetQueueInfo = function () {
         const zoomR = document.createElement('div');
         zoomR.style.cssText = 'display:flex;align-items:center;flex:1;';
         zoomR.appendChild(zoomSl); zoomR.appendChild(zoomVal);
-        zoomR.appendChild(makeResetBtn('zoom', () => { zoomSl.value = 100; zoomVal.textContent = '100%'; window.kappleBridge.setZoom(1); }));
-        dBody.appendChild(makeRow('Zoom', zoomR, null, false));
+        zoomR.appendChild(makeResetBtn('缩放', () => { zoomSl.value = 100; zoomVal.textContent = '100%'; window.kappleBridge.setZoom(1); }));
+        dBody.appendChild(makeRow('缩放', zoomR, null, false));
         const motionToggle = _kappleIOSToggle(prefs.reduceMotion === true,
             v => window.kappleBridge.setTweak('reduceMotion', v));
-        dBody.appendChild(makeRow('Reduce animations', motionToggle,
-            'Use still artwork and fewer transitions. Restart required.', false));
+        dBody.appendChild(makeRow('减少动画', motionToggle,
+            '使用静态封面并减少过渡动画，重启后生效。', false));
         const toggle = _kappleIOSToggle(prefs.hideUpsell !== false,
             v => window.kappleBridge.setTweak('hideUpsell', v));
-        dBody.appendChild(makeRow('Hide upsell banners', toggle, null, false));
+        dBody.appendChild(makeRow('隐藏推广横幅', toggle, null, false));
         const radioToggle = _kappleIOSToggle(!!prefs.hideRadio,
             v => window.kappleBridge.setTweak('hideRadio', v));
-        dBody.appendChild(makeRow('Hide Radio', radioToggle, 'Remove Radio from the sidebar', true));
+        dBody.appendChild(makeRow('隐藏电台', radioToggle, '从侧边栏移除“电台”', true));
         return wrap;
     }
 
     async function _buildThemeSection(prefs) {
-        const { wrap, body: thBody } = makeSection('Theme');
+        const { wrap, body: thBody } = makeSection('主题');
         const thInfo = await window.kappleBridge.getThemeInfo().catch(() => ({ blurAvailable: true, themeMode: 'accent', themePalette: null, defaultPalette: null, themePresets: [], customCssPath: null }));
         const blurAvail = !!thInfo.blurAvailable;
         const st = {
@@ -10093,24 +10093,24 @@ window.kappleGetQueueInfo = function () {
             container.innerHTML = '';
             const pathDiv = document.createElement('div');
             pathDiv.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.5);padding:10px 0;word-break:break-all;min-height:32px;';
-            pathDiv.textContent = thInfo.customCssPath || 'No file selected';
+            pathDiv.textContent = thInfo.customCssPath || '未选择文件';
             container.appendChild(pathDiv);
             const btnsRow = document.createElement('div');
             btnsRow.style.cssText = 'display:flex;gap:6px;padding-bottom:10px;';
-            const browseBtn = makeBtn('Browse & Import CSS');
+            const browseBtn = makeBtn('浏览并导入 CSS');
             browseBtn.onclick = async () => {
                 const fp = await window.kappleBridge.importThemeCss();
                 if (fp) { pathDiv.textContent = fp; thInfo.customCssPath = fp; }
             };
-            const clearBtn = makeBtn('Clear');
+            const clearBtn = makeBtn('清除');
             clearBtn.onclick = () => {
                 window.kappleBridge.setThemeMode('custom');
-                pathDiv.textContent = 'No file selected';
+                pathDiv.textContent = '未选择文件';
                 thInfo.customCssPath = null;
             };
             const hint = document.createElement('div');
             hint.style.cssText = FF+'font-size:11px;color:rgba(255,255,255,0.28);padding-top:4px;';
-            hint.textContent = 'See kapple-music-custom.example.css in the project root for the template.';
+            hint.textContent = '模板请参见项目根目录下的 kapple-music-custom.example.css。';
             btnsRow.appendChild(browseBtn); btnsRow.appendChild(clearBtn);
             container.appendChild(btnsRow);
             container.appendChild(hint);
@@ -10123,7 +10123,7 @@ window.kappleGetQueueInfo = function () {
             } else if (mode === 'blur') {
                 const info = document.createElement('div');
                 info.style.cssText = FF+'font-size:12px;color:rgba(255,255,255,0.4);padding:12px 0;';
-                info.textContent = 'Your wallpaper is blurred and shown behind the app. Adjust intensity with the Background blur slider above.';
+                info.textContent = '你的壁纸会被模糊并显示在应用背后，可用上方的“背景模糊”滑块调整强度。';
                 thContentArea.appendChild(info);
                         } else if (mode === 'accent') {
                 if (!st.curPalette) st.curPalette = thInfo.defaultPalette || {};
@@ -10137,9 +10137,9 @@ window.kappleGetQueueInfo = function () {
         const modeSeg = document.createElement('div');
         modeSeg.style.cssText = 'display:flex;background:rgba(255,255,255,0.06);border-radius:8px;padding:2px;gap:2px;';
         const thModes = [
-            { label: 'Blur', value: 'blur', disabled: false, tip: '' },
-            { label: 'Accent', value: 'accent', disabled: false, tip: '' },
-            { label: 'Custom CSS', value: 'custom', disabled: false, tip: '' },
+            { label: '模糊', value: 'blur', disabled: false, tip: '' },
+            { label: '强调色', value: 'accent', disabled: false, tip: '' },
+            { label: '自定义 CSS', value: 'custom', disabled: false, tip: '' },
         ];
         thModes.forEach(({ label, value, disabled, tip }) => {
             const btn = document.createElement('button');
@@ -10174,7 +10174,7 @@ window.kappleGetQueueInfo = function () {
             window.kappleBridge.setTweak('artTheme', v);
             window.dispatchEvent(new CustomEvent('kapple:art-theme', { detail: v }));
         });
-        thBody.appendChild(makeRow('Album art theming', artToggle, 'Colour album and playlist pages with a palette from their artwork', false));
+        thBody.appendChild(makeRow('专辑封面取色', artToggle, '使用封面提取的配色为专辑和歌单页面着色', false));
         thBody.appendChild(modeRow);
         thBody.appendChild(thContentArea);
         renderThemeContent(st.curMode);
@@ -10182,7 +10182,7 @@ window.kappleGetQueueInfo = function () {
     }
 
     function _buildAudioSection(prefs, drmSignedIn, drmAvailable = true) {
-        const { wrap, body: aqBody } = makeSection('Audio Quality');
+        const { wrap, body: aqBody } = makeSection('音频质量');
 
         if (!document.getElementById('kapple-quality-dropdown-style')) {
             const ds = document.createElement('style');
@@ -10239,9 +10239,9 @@ window.kappleGetQueueInfo = function () {
         // Always build the full option set — the greyed row prevents interaction when lossless is off,
         // and toggling on restores the saved choice.
         const qualityOpts = [
-            { value: 'high-quality',    label: 'High Quality (AAC 256 kbps)' },
-            { value: 'lossless',        label: 'Lossless (ALAC up to 24-bit / 48 kHz)' },
-            { value: 'hi-res-lossless', label: 'Hi-Res Lossless (ALAC up to 24-bit / 192 kHz)' },
+            { value: 'high-quality',    label: '高品质（AAC 256 kbps）' },
+            { value: 'lossless',        label: '无损（ALAC，最高 24-bit / 48 kHz）' },
+            { value: 'hi-res-lossless', label: '高解析无损（ALAC，最高 24-bit / 192 kHz）' },
         ];
         const { wrap: sqWrap, setValue: setSQ } = _kappleMakeQualityDropdown('streaming-quality', prefs, qualityOpts);
         // Clamp display to 'high-quality' when lossless is disabled — saved pref may be lossless/hi-res.
@@ -10269,9 +10269,9 @@ window.kappleGetQueueInfo = function () {
             sqQualityWrap.style.pointerEvents = on ? '' : 'none';
         }
         _applyLosslessRowState(losslessOn);
-        const sqRow = makeRow('Streaming', sqInner,
-            !drmAvailable ? 'AAC only: this build has no DRM layer'
-                : drmSignedIn ? null : 'Sign in to Apple Music to stream lossless; AAC plays until then',
+        const sqRow = makeRow('流媒体', sqInner,
+            !drmAvailable ? '仅 AAC：此版本不包含 DRM 层'
+                : drmSignedIn ? null : '登录 Apple Music 后即可串流无损音频；在此之前播放 AAC',
             true);
 
         let _onLosslessChange = null;
@@ -10291,13 +10291,13 @@ window.kappleGetQueueInfo = function () {
         if (!losslessUsable) {
             losslessToggle.style.opacity = '0.4';
             losslessToggle.style.pointerEvents = 'none';
-            losslessToggle.title = drmAvailable ? 'Sign in to Apple Music to use lossless'
-                : 'Lossless needs the DRM layer, which this build does not include';
+            losslessToggle.title = drmAvailable ? '登录 Apple Music 后使用无损'
+                : '无损功能需要 DRM 层，此版本不包含';
         }
-        aqBody.appendChild(makeRow('Lossless Audio', losslessToggle,
-            !drmAvailable ? 'Not available: this build has no DRM layer, so AAC plays'
-                : drmSignedIn ? 'Stream lossless audio (ALAC) when available'
-                              : 'Sign in to Apple Music to enable; AAC plays until then',
+        aqBody.appendChild(makeRow('无损音频', losslessToggle,
+            !drmAvailable ? '不可用：此版本不包含 DRM 层，将播放 AAC'
+                : drmSignedIn ? '有资源时串流无损音频（ALAC）'
+                              : '登录 Apple Music 后启用；在此之前播放 AAC',
             false));
         aqBody.appendChild(sqRow);
 
@@ -10310,14 +10310,14 @@ window.kappleGetQueueInfo = function () {
             atmosToggle.style.opacity = '0.38';
             atmosToggle.style.pointerEvents = 'none';
         }
-        aqBody.appendChild(makeRow('Dolby Atmos', atmosToggle,
-            'Play Dolby Atmos spatial audio when available', false));
+        aqBody.appendChild(makeRow('杜比全景声', atmosToggle,
+            '有资源时播放杜比全景声空间音频', false));
 
         return { wrap, onLosslessChange: fn => { _onLosslessChange = fn; } };
     }
 
     async function _buildCacheSection() {
-        const { wrap, body: cBody } = makeSection('Playback Cache');
+        const { wrap, body: cBody } = makeSection('播放缓存');
         const cacheStats = await fetch(`${ENGINE}/api/v1/cache/stats`).then(r => r.json()).catch(() => null);
         const mvCacheInfo = await fetch(`${ENGINE}/api/v1/cache/mv`).then(r => r.json()).catch(() => null);
         const persist = cacheStats?.persistent;
@@ -10327,7 +10327,7 @@ window.kappleGetQueueInfo = function () {
             const ttlDays  = persist?.ttlDays ?? 5;
             const songsSubhead = document.createElement('div');
             songsSubhead.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;color:rgba(255,255,255,0.35);padding:12px 0 4px;text-transform:uppercase;';
-            songsSubhead.textContent = 'Songs';
+            songsSubhead.textContent = '歌曲';
             cBody.appendChild(songsSubhead);
             const pct = limitMB > 0 ? Math.min(100, Math.round(usedMB / limitMB * 100)) : 0;
             const barWrap = document.createElement('div');
@@ -10341,7 +10341,7 @@ window.kappleGetQueueInfo = function () {
             barLabel.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);';
             barLabel.textContent = `${usedMB} MB / ${limitMB} MB`;
             barWrap.appendChild(barBg); barWrap.appendChild(barLabel);
-            cBody.appendChild(makeRow('Song cache used', barWrap, 'Frequently played songs cached to disk', false));
+            cBody.appendChild(makeRow('歌曲缓存', barWrap, '常听歌曲会缓存到磁盘', false));
             const szVal = document.createElement('span');
             szVal.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);min-width:62px;text-align:right;white-space:nowrap;flex-shrink:0;';
             szVal.textContent = `${limitMB} MB`;
@@ -10362,7 +10362,7 @@ window.kappleGetQueueInfo = function () {
             const szRow = document.createElement('div');
             szRow.style.cssText = 'display:flex;align-items:center;flex:1;gap:8px;';
             szRow.append(szSl, szVal, szResetBtn);
-            cBody.appendChild(makeRow('Cache size limit', szRow, null, false));
+            cBody.appendChild(makeRow('缓存大小上限', szRow, null, false));
             const ttlInp = document.createElement('input');
             ttlInp.type = 'number'; ttlInp.min = 1; ttlInp.max = 365; ttlInp.value = ttlDays;
             ttlInp.style.cssText = FF + 'width:60px;padding:4px 8px;border-radius:6px;border:none;font-size:13px;background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85);text-align:center;';
@@ -10377,7 +10377,7 @@ window.kappleGetQueueInfo = function () {
             ttlWrap.appendChild(ttlInp);
             const ttlUnit = document.createElement('span');
             ttlUnit.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);';
-            ttlUnit.textContent = 'days';
+            ttlUnit.textContent = '天';
             ttlWrap.appendChild(ttlUnit);
             const ttlResetBtn = _kappleMiniBtn(() => {
                 ttlInp.value = 5;
@@ -10385,15 +10385,15 @@ window.kappleGetQueueInfo = function () {
                 fetch(`${ENGINE}/api/v1/cache/config`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persistTTLDays: 5 }) }).catch(() => {});
             });
             ttlWrap.appendChild(ttlResetBtn);
-            cBody.appendChild(makeRow('Expiry', ttlWrap, 'Songs unused longer than this are removed', false));
+            cBody.appendChild(makeRow('有效期', ttlWrap, '超过此时间未播放的歌曲将被移除', false));
             const clearRow = document.createElement('div');
             clearRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
-            const clearSongsBtn = makeBtn('Clear Songs');
+            const clearSongsBtn = makeBtn('清除歌曲');
             clearSongsBtn.onclick = () => {
                 fetch(`${ENGINE}/api/v1/cache/playback?what=persistent`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
             };
-            const clearAudioSegBtn = makeBtn('Clear Audio Cache');
-            clearAudioSegBtn.title = 'Clears cached AAC audio HLS segments (~/.cache/kapple-music/engine/segments/)';
+            const clearAudioSegBtn = makeBtn('清除音频缓存');
+            clearAudioSegBtn.title = '清除缓存的 AAC 音频 HLS 分段（~/.cache/kapple-music/engine/segments/）';
             clearAudioSegBtn.onclick = () => {
                 fetch(`${ENGINE}/api/v1/cache/playback?what=segments`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
             };
@@ -10405,7 +10405,7 @@ window.kappleGetQueueInfo = function () {
         // ── MV cache — inlined inside Playback Cache card ──────────────────────
         const mvSubhead = document.createElement('div');
         mvSubhead.style.cssText = FF + 'font-size:10px;font-weight:600;letter-spacing:0.06em;color:rgba(255,255,255,0.35);padding:14px 0 4px;text-transform:uppercase;border-top:0.5px solid rgba(255,255,255,0.1);margin-top:2px;';
-        mvSubhead.textContent = 'Music Video';
+        mvSubhead.textContent = '音乐视频';
         cBody.appendChild(mvSubhead);
 
         const mvEnabled = mvCacheInfo?.enabled ?? true;
@@ -10431,7 +10431,7 @@ window.kappleGetQueueInfo = function () {
             ? `${mvUsedMB} MB / ${mvMaxMBLabel} MB · ${mvQuality}`
             : `${mvUsedMB} MB / ${mvMaxMBLabel} MB`;
         mvBarWrap.appendChild(mvBarBg); mvBarWrap.appendChild(mvBarLabel);
-        cBody.appendChild(makeRow('Cache used', mvBarWrap, null, false));
+        cBody.appendChild(makeRow('已用缓存', mvBarWrap, null, false));
 
         const mvToggle = _kappleIOSToggle(mvEnabled, v => {
             mvCapSl.disabled = !v;
@@ -10441,7 +10441,7 @@ window.kappleGetQueueInfo = function () {
                 body: JSON.stringify({ enabled: v }),
             }).catch(() => {});
         });
-        cBody.appendChild(makeRow('Cache MV segments', mvToggle, 'Stores downloaded video segments so replays start instantly', false));
+        cBody.appendChild(makeRow('缓存 MV 分段', mvToggle, '保存已下载的视频分段，让重播即点即播', false));
 
         const mvMaxMB = Math.round(mvMaxGB * 1024);
         const mvCapVal = document.createElement('span');
@@ -10467,11 +10467,11 @@ window.kappleGetQueueInfo = function () {
         const mvCapRow = document.createElement('div');
         mvCapRow.style.cssText = 'display:flex;align-items:center;flex:1;gap:8px;';
         mvCapRow.append(mvCapSl, mvCapVal, mvCapResetBtn);
-        cBody.appendChild(makeRow('Capacity limit', mvCapRow, 'LRU eviction — oldest segments removed when limit is reached', false));
+        cBody.appendChild(makeRow('容量上限', mvCapRow, 'LRU 淘汰 — 达到上限时移除最旧的分段', false));
 
         const mvClearRow = document.createElement('div');
         mvClearRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
-        const mvClearBtn = makeBtn('Clear MV Cache');
+        const mvClearBtn = makeBtn('清除 MV 缓存');
         mvClearBtn.onclick = () => {
             fetch(`${ENGINE}/api/v1/cache/mv`, { method: 'DELETE' }).then(() => openSettings()).catch(() => {});
         };
@@ -10482,7 +10482,7 @@ window.kappleGetQueueInfo = function () {
     }
 
     function _buildContentMarkersRows(dlBody, prefs, makeRow, makeIOSToggle, makeMiniBtn) {
-        dlBody.appendChild(_dlSubhead('Content Markers'));
+        dlBody.appendChild(_dlSubhead('内容标记'));
         function makeMarkerInput(prefKey, defaultVal) {
             const inp = document.createElement('input');
             inp.type = 'text'; inp.value = prefs[prefKey] || defaultVal; inp.maxLength = 8;
@@ -10507,23 +10507,23 @@ window.kappleGetQueueInfo = function () {
         }
         function makeMarkerRow(label, prefKey, marker, hint, isLast) {
             const on = prefKey === 'explicit-enabled' ? prefs[prefKey] !== false : !!(prefs[prefKey]);
-            const inpRow = makeDependentRow('Marker text', makeMarkerControl(prefKey.replace('-enabled', '-marker'), marker));
+            const inpRow = makeDependentRow('标记文本', makeMarkerControl(prefKey.replace('-enabled', '-marker'), marker));
             inpRow.style.display = on ? '' : 'none';
             dlBody.appendChild(makeRow(label,
                 makeIOSToggle(on, v => { window.kappleBridge?.setTweak(prefKey, v); inpRow.style.display = v ? '' : 'none'; }),
                 hint, isLast));
             dlBody.appendChild(inpRow);
         }
-        makeMarkerRow('Explicit content',      'explicit-enabled', '[E]', 'Add [E] to filenames of explicit tracks', false);
-        makeMarkerRow('Clean content',         'clean-enabled',    '[C]', 'Add [C] to filenames of clean/censored tracks', false);
-        makeMarkerRow('Apple Digital Masters', 'adm-enabled',      '[M]', 'Add [M] to filenames of tracks mastered for Apple Music', false);
-        dlBody.appendChild(makeRow('Playlist metadata',
+        makeMarkerRow('限制级内容',      'explicit-enabled', '[E]', '为限制级（Explicit）曲目的文件名添加 [E]', false);
+        makeMarkerRow('干净内容',         'clean-enabled',    '[C]', '为干净/消音版曲目的文件名添加 [C]', false);
+        makeMarkerRow('Apple Digital Masters', 'adm-enabled',      '[M]', '为 Apple Digital Masters 曲目的文件名添加 [M]', false);
+        dlBody.appendChild(makeRow('歌单元数据',
             makeIOSToggle(!!(prefs['use-songinfo-for-playlist']), v => window.kappleBridge?.setTweak('use-songinfo-for-playlist', v)),
-            'Use original album track number and album name instead of playlist position when downloading a playlist', true));
+            '下载歌单时使用原始专辑曲目编号和专辑名，而不是歌单中的位置', true));
     }
 
     function _buildDownloadsSection(prefs, tools, drmSignedIn, drmAvailable = true) {
-        const { wrap, body: dlBody } = makeSection('Downloads');
+        const { wrap, body: dlBody } = makeSection('下载');
         function makeIOSToggle(on, onChange) { return _kappleIOSToggle(on, onChange); }
         function makeMiniBtn(_, onClick) { return _kappleMiniBtn(onClick); }
         // Lossless and hi-res options require DRM AND lossless pref enabled.
@@ -10540,22 +10540,22 @@ window.kappleGetQueueInfo = function () {
         }
 
         // ── Filename ──
-        dlBody.appendChild(_dlSubhead('Filename'));
+        dlBody.appendChild(_dlSubhead('文件名'));
         const TRACK_PRESETS = [
-            { value: '{track_number:02d} - {title}', label: 'Track# - Title' },
-            { value: '{title}',                       label: 'Title only' },
-            { value: '{artist} - {title}',            label: 'Artist - Title' },
+            { value: '{track_number:02d} - {title}', label: '曲目编号 - 标题' },
+            { value: '{title}',                       label: '仅歌曲标题' },
+            { value: '{artist} - {title}',            label: '艺人 - 标题' },
         ];
         const ALBUM_PRESETS = [
-            { value: '{album_artist}/{year} - {album}', label: 'Artist/Year - Album' },
-            { value: '{album_artist}/{album}',           label: 'Artist/Album' },
-            { value: '{album}',                          label: 'Album only' },
+            { value: '{album_artist}/{year} - {album}', label: '艺人/年份 - 专辑' },
+            { value: '{album_artist}/{album}',           label: '艺人/专辑' },
+            { value: '{album}',                          label: '仅专辑名' },
         ];
-        dlBody.appendChild(makeRow('Track filename',
-            makeTemplateRow('Track filename', TRACK_PRESETS, prefs['dl-filename-track'] || TRACK_PRESETS[0].value, 'dl-filename-track', '.m4a'),
+        dlBody.appendChild(makeRow('曲目文件名',
+            makeTemplateRow('曲目文件名', TRACK_PRESETS, prefs['dl-filename-track'] || TRACK_PRESETS[0].value, 'dl-filename-track', '.m4a'),
             null, false));
-        dlBody.appendChild(makeRow('Album folder',
-            makeTemplateRow('Album folder', ALBUM_PRESETS, prefs['dl-dirname-album'] || ALBUM_PRESETS[0].value, 'dl-dirname-album', '/'),
+        dlBody.appendChild(makeRow('专辑文件夹',
+            makeTemplateRow('专辑文件夹', ALBUM_PRESETS, prefs['dl-dirname-album'] || ALBUM_PRESETS[0].value, 'dl-dirname-album', '/'),
             null, false));
         const previewWrap = document.createElement('div');
         previewWrap.style.cssText = FF + 'font-size:10.5px;color:rgba(255,255,255,0.3);font-family:ui-monospace,monospace;padding:4px 0 10px;word-break:break-all;';
@@ -10564,13 +10564,13 @@ window.kappleGetQueueInfo = function () {
         updatePreview();
 
         // ── Format ──
-        dlBody.appendChild(_dlSubhead('Format'));
+        dlBody.appendChild(_dlSubhead('格式'));
         // Always build full option set so the dropdown menu stays complete after re-enabling lossless.
         // The same list as the streaming dropdown; signed out it shows High Quality and is greyed out.
         const fullQualityOpts = [
-            { value: 'high-quality',    label: 'High Quality (AAC 256 kbps)' },
-            { value: 'lossless',        label: 'Lossless (ALAC up to 24-bit / 48 kHz)' },
-            { value: 'hi-res-lossless', label: 'Hi-Res Lossless (ALAC up to 24-bit / 192 kHz)' },
+            { value: 'high-quality',    label: '高品质（AAC 256 kbps）' },
+            { value: 'lossless',        label: '无损（ALAC，最高 24-bit / 48 kHz）' },
+            { value: 'hi-res-lossless', label: '高解析无损（ALAC，最高 24-bit / 192 kHz）' },
         ];
         const { wrap: dlQWrap, setValue: setDlQ } = _kappleMakeQualityDropdown('dl-quality', prefs, fullQualityOpts);
         // Clamp display to 'high-quality' when lossless is unavailable.
@@ -10599,8 +10599,8 @@ window.kappleGetQueueInfo = function () {
             }
         }
         applyDlLossless(losslessAllowed);
-        dlBody.appendChild(makeRow('Quality', dlQInner,
-            !drmSignedIn ? (drmAvailable ? 'Sign in to Apple Music to download lossless'
+        dlBody.appendChild(makeRow('音质', dlQInner,
+            !drmSignedIn ? (drmAvailable ? '登录 Apple Music 后下载无损'
                                          : 'Lossless downloads need the DRM layer, which this build does not include') : null,
             true));
 
@@ -10613,12 +10613,12 @@ window.kappleGetQueueInfo = function () {
         const ffmpegLabel = document.createElement('span');
         ffmpegLabel.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.7);';
         ffmpegIndCtrl.append(ffmpegDot, ffmpegLabel);
-        const ffmpegRow = makeRow('FFmpeg', ffmpegIndCtrl, 'Checking…', false);
+        const ffmpegRow = makeRow('FFmpeg', ffmpegIndCtrl, '检查中…', false);
         dlBody.appendChild(ffmpegRow);
         const ffmpegSub = ffmpegRow.firstChild.children[1];
 
         const ffmpegToggle = makeIOSToggle(!!(prefs['dl-ffmpeg-enabled']), v => window.kappleBridge?.setTweak('dl-ffmpeg-enabled', v));
-        dlBody.appendChild(makeRow('Convert with FFmpeg', ffmpegToggle, 'Re-encode downloaded files with FFmpeg', false));
+        dlBody.appendChild(makeRow('使用 FFmpeg 转换', ffmpegToggle, '使用 FFmpeg 重新编码已下载的文件', false));
 
         function applyFfmpeg(info) {
             const found = info?.available === true;
@@ -10627,14 +10627,14 @@ window.kappleGetQueueInfo = function () {
             const usable = found && canEncode;
             ffmpegDot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${usable ? '#34c759' : found ? '#ff9f0a' : '#ff3b30'};`;
             const missing = !found && (!info?.error || info.error === 'not found');
-            ffmpegLabel.textContent = found ? (info.version || 'Available') : missing ? 'Not found' : 'Not working';
-            ffmpegSub.textContent = !found ? (missing ? 'Install FFmpeg or set a custom path below' : info.error)
-                : !canEncode ? 'This FFmpeg has no AAC or FLAC encoder, so it cannot re-encode downloads'
-                : enc ? `Available for re-encoding (${[enc.aac && 'AAC', enc.flac && 'FLAC'].filter(Boolean).join(', ')})`
-                : 'Available for re-encoding';
+            ffmpegLabel.textContent = found ? (info.version || '可用') : missing ? '未找到' : '不可用';
+            ffmpegSub.textContent = !found ? (missing ? '安装 FFmpeg 或在下方设置自定义路径' : info.error)
+                : !canEncode ? '此 FFmpeg 不含 AAC 或 FLAC 编码器，无法重新编码下载内容'
+                : enc ? `可用于重新编码（${[enc.aac && 'AAC', enc.flac && 'FLAC'].filter(Boolean).join('、')}）`
+                : '可用于重新编码';
             ffmpegToggle.style.opacity = usable ? '' : '0.4';
             ffmpegToggle.style.pointerEvents = usable ? '' : 'none';
-            ffmpegToggle.title = usable ? '' : 'FFmpeg is not available';
+            ffmpegToggle.title = usable ? '' : 'FFmpeg 不可用';
             if (!usable) ffmpegToggle._cb.checked = false; // shown off; the saved preference is left alone
         }
         applyFfmpeg(tools?.ffmpeg);
@@ -10651,7 +10651,7 @@ window.kappleGetQueueInfo = function () {
         // FFmpeg custom path — lets users point to a non-PATH ffmpeg binary.
         const ffmpegPathInp = document.createElement('input');
         ffmpegPathInp.type = 'text';
-        ffmpegPathInp.placeholder = 'Default (from PATH)';
+        ffmpegPathInp.placeholder = '默认（使用 PATH）';
         ffmpegPathInp.value = prefs['ffmpeg-path'] || '';
         ffmpegPathInp.style.cssText = FF + 'flex:1;min-width:0;padding:5px 9px;border-radius:7px;background:rgba(255,255,255,0.07);border:0.5px solid rgba(255,255,255,0.14);color:rgba(255,255,255,0.85);font-size:11.5px;font-family:ui-monospace,monospace;outline:none;transition:border-color 0.15s;';
         ffmpegPathInp.onfocus = () => { ffmpegPathInp.style.borderColor = 'rgba(252,60,68,0.5)'; };
@@ -10659,18 +10659,18 @@ window.kappleGetQueueInfo = function () {
         const ffmpegPathRow = document.createElement('div');
         ffmpegPathRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex:1;';
         ffmpegPathRow.appendChild(ffmpegPathInp);
-        dlBody.appendChild(makeRow('FFmpeg path', ffmpegPathRow, 'Leave blank to use system PATH', false));
+        dlBody.appendChild(makeRow('FFmpeg 路径', ffmpegPathRow, '留空则使用系统 PATH', false));
 
         const embedArtToggle = makeIOSToggle(prefs['dl-embed-art'] !== false, v => window.kappleBridge?.setTweak('dl-embed-art', v));
-        dlBody.appendChild(makeRow('Embed artwork', embedArtToggle, null, false));
+        dlBody.appendChild(makeRow('嵌入封面', embedArtToggle, null, false));
 
         const motionArtToggle = makeIOSToggle(!!(prefs['dl-motion-art']), v => window.kappleBridge?.setTweak('dl-motion-art', v));
-        dlBody.appendChild(makeRow('Download animated artwork', motionArtToggle, 'Save motion cover as a separate video file alongside the track', false));
+        dlBody.appendChild(makeRow('下载动态封面', motionArtToggle, '将动态封面另存为独立视频文件', false));
 
         // ── MV format ──
-        dlBody.appendChild(_dlSubhead('Music Video'));
+        dlBody.appendChild(_dlSubhead('音乐视频'));
         const MV_RES_OPTS = [
-            { value: 'best',  label: 'Best Available' },
+            { value: 'best',  label: '最佳可用' },
             { value: '4k',    label: '4K (2160p)' },
             { value: '1080p', label: '1080p' },
             { value: '720p',  label: '720p' },
@@ -10681,8 +10681,8 @@ window.kappleGetQueueInfo = function () {
             window.kappleBridge?.setTweak('dl-mv-quality', v);
         });
         if (!drmSignedIn) { mvResDd.style.opacity = '0.38'; mvResDd.style.pointerEvents = 'none'; }
-        dlBody.appendChild(makeRow('Resolution', mvResDd,
-            drmSignedIn ? null : 'Music video downloads are available once the DRM session is ready',
+        dlBody.appendChild(makeRow('分辨率', mvResDd,
+            drmSignedIn ? null : 'DRM 会话就绪后即可下载音乐视频',
             false));
 
         const ART_OPTS = [
@@ -10691,23 +10691,23 @@ window.kappleGetQueueInfo = function () {
             { value: '3000', label: '3000 × 3000' },
         ];
         const { wrap: artDd } = _dlDropdown(ART_OPTS, prefs['dl-artwork-size'] || '1200', v => window.kappleBridge?.setTweak('dl-artwork-size', v));
-        dlBody.appendChild(makeRow('Artwork size', artDd, null, false));
+        dlBody.appendChild(makeRow('封面尺寸', artDd, null, false));
 
         // ── Lyrics ──
-        dlBody.appendChild(_dlSubhead('Lyrics'));
+        dlBody.appendChild(_dlSubhead('歌词'));
         const lyricsToggle = makeIOSToggle(prefs['dl-lyrics'] !== false, v => window.kappleBridge?.setTweak('dl-lyrics', v));
-        dlBody.appendChild(makeRow('Embed lyrics', lyricsToggle, null, false));
+        dlBody.appendChild(makeRow('嵌入歌词', lyricsToggle, null, false));
         const timedLyricsToggle = makeIOSToggle(prefs['dl-timed-lyrics'] !== false, v => window.kappleBridge?.setTweak('dl-timed-lyrics', v));
-        dlBody.appendChild(makeRow('Timed lyrics (SYLT)', timedLyricsToggle, null, false));
+        dlBody.appendChild(makeRow('时间轴歌词（SYLT）', timedLyricsToggle, null, false));
 
         // ── Content markers ──
         _buildContentMarkersRows(dlBody, prefs, makeRow, makeIOSToggle, makeMiniBtn);
 
         // ── Queue ──
-        dlBody.appendChild(_dlSubhead('Queue'));
-        dlBody.appendChild(makeRow('Retry on fail',
+        dlBody.appendChild(_dlSubhead('队列'));
+        dlBody.appendChild(makeRow('失败时重试',
             makeIOSToggle(prefs['retry-on-fail'] !== false, v => window.kappleBridge?.setTweak('retry-on-fail', v)),
-            'Automatically retry a failed download', false));
+            '自动重试失败的下载', false));
         const RETRY_TIMEOUT_OPTS = [
             { value: 15,  label: '15 seconds' },
             { value: 30,  label: '30 seconds' },
@@ -10716,12 +10716,12 @@ window.kappleGetQueueInfo = function () {
         ];
         const { wrap: retryToDd } = _dlDropdown(RETRY_TIMEOUT_OPTS, parseInt(prefs['retry-timeout'] ?? '30', 10),
             v => window.kappleBridge?.setTweak('retry-timeout', parseInt(v, 10)));
-        dlBody.appendChild(makeRow('Retry after', retryToDd, null, false));
+        dlBody.appendChild(makeRow('重试间隔', retryToDd, null, false));
         return { wrap, applyLossless: applyDlLossless };
     }
 
     async function _buildPlaybackSection(prefs) {
-        const { wrap, body } = makeSection('Playback');
+        const { wrap, body } = makeSection('播放');
 
         // Resume playback on launch
         const resumeRaw = await window.kappleBridge?.storeRead('resumeEnabled').catch(() => null);
@@ -10731,8 +10731,8 @@ window.kappleGetQueueInfo = function () {
             await window.kappleBridge?.storeWrite('resumeEnabled', String(v)).catch(() => {});
             if (!v) _resumeClear();
         });
-        body.appendChild(makeRow('Resume on launch', resumeToggle,
-            'Offer to restore your last queue and position on launch', false));
+        body.appendChild(makeRow('启动时恢复', resumeToggle,
+            '启动时提示恢复上次的播放队列和位置', false));
 
         // Sound Check (loudness normalization) — experimental
         const scRaw = await window.kappleBridge?.storeRead('soundCheckEnabled').catch(() => null);
@@ -10741,8 +10741,8 @@ window.kappleGetQueueInfo = function () {
             await window.kappleBridge?.storeWrite('soundCheckEnabled', String(v)).catch(() => {});
             _scSetEnabled(v);
         });
-        body.appendChild(makeRow('Loudness Normalisation', scToggle,
-            'Normalize track loudness to a consistent level (experimental)', false));
+        body.appendChild(makeRow('响度标准化', scToggle,
+            '将曲目响度统一到一致水平（实验性）', false));
 
         // ── Crossfade (single-element fade) ───────────────────────────────────
         // Mode selector: Off / Automatic / Manual. Automatic uses Apple's default
@@ -10764,7 +10764,7 @@ window.kappleGetQueueInfo = function () {
         const xfSecInner = document.createElement('div');
         xfSecInner.style.cssText = 'display:flex;align-items:center;flex:1;';
         xfSecInner.append(xfSl, xfVal);
-        const xfSecRow = makeRow('Duration', xfSecInner, null, false);
+        const xfSecRow = makeRow('时长', xfSecInner, null, false);
         xfSecRow.style.paddingLeft = '14px';
 
         // Sub-option rows.
@@ -10773,8 +10773,8 @@ window.kappleGetQueueInfo = function () {
             _xfPreserveGapless = v;
             window.kappleBridge?.setTweak('xf-preserve-gapless', v);
         });
-        const gaplessRow = makeRow('Keep albums gapless', gaplessToggle,
-            'Skip crossfade between consecutive tracks of the same album', false);
+        const gaplessRow = makeRow('保持专辑无缝播放', gaplessToggle,
+            '同一专辑内相邻曲目之间不交叉淡化', false);
         gaplessRow.style.paddingLeft = '14px';
 
         const stationOn = prefs?.['xf-station'] !== false;
@@ -10782,8 +10782,8 @@ window.kappleGetQueueInfo = function () {
             _xfStationEnabled = v;
             window.kappleBridge?.setTweak('xf-station', v);
         });
-        const stationRow = makeRow('Crossfade autoplay & stations', stationToggle,
-            'Wait for the next recommended track so it fades in consistently', false);
+        const stationRow = makeRow('自动播放与电台的交叉淡化', stationToggle,
+            '等待下一首推荐曲目，以便一致地淡入', false);
         stationRow.style.paddingLeft = '14px';
 
         // Show/hide dependent rows for the current mode.
@@ -10794,13 +10794,13 @@ window.kappleGetQueueInfo = function () {
             stationRow.style.display = on ? '' : 'none';
         };
         const { wrap: xfModeWrap } = _kappleMakeQualityDropdown('crossfade-mode', { 'crossfade-mode': xfModeInit }, [
-            { value: 'off',      label: 'Off' },
-            { value: 'auto',     label: 'Automatic (Smart)' },
-            { value: 'adaptive', label: 'Automatic (Adaptive)' },
-            { value: 'manual',   label: 'Manual' },
+            { value: 'off',      label: '关闭' },
+            { value: 'auto',     label: '自动（智能）' },
+            { value: 'adaptive', label: '自动（自适应）' },
+            { value: 'manual',   label: '手动' },
         ], (mode) => { _xfSetMode(mode); xfApplyMode(mode); });
-        body.appendChild(makeRow('Crossfade', xfModeWrap,
-            'Off · Smart (fixed) · Adaptive (per-track) · Manual — single-element fade', false));
+        body.appendChild(makeRow('交叉淡化', xfModeWrap,
+            '关闭 · 智能（固定）· 自适应（逐曲）· 手动 — 单元素淡入淡出', false));
         body.appendChild(xfSecRow);
         body.appendChild(gaplessRow);
         body.appendChild(stationRow);
@@ -10815,8 +10815,8 @@ window.kappleGetQueueInfo = function () {
             if (v) _discordUpdateNow();
             else window.kappleBridge?.discordDisable?.();
         });
-        body.appendChild(makeRow('Discord Rich Presence', discordToggle,
-            'Show the current track on your Discord profile (requires a client ID in main.mjs)', false));
+        body.appendChild(makeRow('Discord 动态状态', discordToggle,
+            '在 Discord 个人资料中显示当前曲目（需在 main.mjs 中配置 client ID）', false));
 
         return { wrap };
     }
@@ -10824,10 +10824,10 @@ window.kappleGetQueueInfo = function () {
     // Settings → Links: which URL schemes Kapple Music claims as the system handler (the list and the
     // choices live in the main process; kapple-music:// is always on).
     function _buildLinksSection() {
-        const { wrap, body } = makeSection('Links');
+        const { wrap, body } = makeSection('链接');
         const intro = document.createElement('div');
         intro.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.42);line-height:1.5;padding:2px 0 10px;';
-        intro.textContent = 'Choose which links open in Kapple Music. kapple-music:// links always work. Turning a scheme on makes Kapple Music the app your system uses for it, replacing Apple\'s Music app or another player for those links. Plain https://music.apple.com links open in your browser; turn on music:// and use the "Open in Music" button on the website to send them here.';
+        intro.textContent = '选择哪些链接由 Kapple Music 打开。kapple-music:// 链接始终有效。开启某个协议后，系统会将这类链接交给 Kapple Music 处理，替代 Apple 的“音乐”应用或其他播放器。普通的 https://music.apple.com 链接仍会在浏览器中打开；开启 music:// 后，可使用网站上的“在 Music 中打开”按钮将链接发送到这里。';
         body.appendChild(intro);
         const rows = document.createElement('div');
         body.appendChild(rows);
@@ -10846,7 +10846,7 @@ window.kappleGetQueueInfo = function () {
                     try { render(await window.kappleBridge.linksSet(s.scheme, v)); }
                     catch (e) { console.warn('[Kapple Music Links] could not change', s.scheme, e?.message || e); }
                 });
-                const status = !s.enabled ? '' : (s.active ? ' · active' : ' · not active yet: check your system default apps');
+                const status = !s.enabled ? '' : (s.active ? ' · 已启用' : ' · 尚未生效：请检查系统默认应用');
                 rows.appendChild(makeRow(s.scheme + '://', toggle, s.note + status, false));
             }
         };
@@ -10855,15 +10855,15 @@ window.kappleGetQueueInfo = function () {
     }
 
     function _buildShortcutsSection() {
-        const { wrap, body } = makeSection('Keyboard Shortcuts');
+        const { wrap, body } = makeSection('键盘快捷键');
 
         // Master enable toggle.
         const enToggle = _kappleIOSToggle(_hotkeysEnabled, async (v) => {
             _hotkeysEnabled = v;
             await window.kappleBridge?.storeWrite('hotkeysEnabled', String(v)).catch(() => {});
         });
-        body.appendChild(makeRow('In-app shortcuts', enToggle,
-            'Control playback with the keyboard when the window is focused', false));
+        body.appendChild(makeRow('应用内快捷键', enToggle,
+            '窗口聚焦时使用键盘控制播放', false));
 
         // One reassignable row per action.
         const keyBtns = {};
@@ -10872,7 +10872,7 @@ window.kappleGetQueueInfo = function () {
             btn.style.minWidth = '58px';
             keyBtns[act.id] = btn;
             btn.onclick = () => {
-                btn.textContent = 'Press a key…';
+                btn.textContent = '请按下按键…';
                 _hotkeyCapture = (key) => {
                     if (key) { _hotkeyBindings[act.id] = key; _hotkeySaveBindings(); }
                     btn.textContent = _hotkeyKeyLabel(_hotkeyBindings[act.id]);
@@ -10884,7 +10884,7 @@ window.kappleGetQueueInfo = function () {
         // Reset to defaults.
         const resetRow = document.createElement('div');
         resetRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
-        const resetBtn = makeBtn('Reset to defaults');
+        const resetBtn = makeBtn('恢复默认设置');
         resetBtn.onclick = () => {
             for (const act of _HOTKEY_ACTIONS) {
                 _hotkeyBindings[act.id] = act.def;
@@ -10911,7 +10911,7 @@ window.kappleGetQueueInfo = function () {
     }
 
     async function _buildScrobbleSection() {
-        const { wrap, body } = makeSection('Scrobbling');
+        const { wrap, body } = makeSection('记录收听（Scrobbling）');
 
         // ── Last.fm ──────────────────────────────────────────────────────────
         body.appendChild(_scrobbleSubhead('Last.fm'));
@@ -10928,27 +10928,27 @@ window.kappleGetQueueInfo = function () {
         const lfConnected = () => {
             lfVal.innerHTML = '';
             lfVal.appendChild(statusVal(lf.username || 'connected', true));
-            const disc = makeBtn('Disconnect');
+            const disc = makeBtn('断开连接');
             disc.onclick = async () => { await window.kappleBridge?.lastfmDisconnect(); _lastfmConnected = false; openSettings(); };
             lfVal.appendChild(disc);
         };
         const lfDisconnected = () => {
             lfVal.innerHTML = '';
-            const connect = makeBtn('Connect');
+            const connect = makeBtn('连接');
             connect.onclick = async () => {
                 const r = await window.kappleBridge?.lastfmAuth();
-                if (r?.error) { connect.textContent = 'Error — retry'; return; }
-                connect.textContent = 'Finish connecting';
+                if (r?.error) { connect.textContent = '出错 — 重试'; return; }
+                connect.textContent = '完成连接';
                 connect.onclick = async () => {
                     const s = await window.kappleBridge?.lastfmSession(r.token);
                     if (s?.username) { _lastfmConnected = true; lf.username = s.username; lfConnected(); }
-                    else { connect.textContent = 'Approve in the window, then retry'; }
+                    else { connect.textContent = '请在窗口中批准，然后重试'; }
                 };
             };
             lfVal.appendChild(connect);
         };
         (lf.connected ? lfConnected : lfDisconnected)();
-        body.appendChild(makeRow('Account', lfVal, 'Log in and authorize Kapple Music in the in-app Last.fm window', false));
+        body.appendChild(makeRow('账户', lfVal, '在内置 Last.fm 窗口中登录并授权 Kapple Music', false));
 
         // ── ListenBrainz ─────────────────────────────────────────────────────
         body.appendChild(_scrobbleSubhead('ListenBrainz'));
@@ -10962,7 +10962,7 @@ window.kappleGetQueueInfo = function () {
             'padding:8px 12px;background:rgba(255,255,255,0.04);';
         const lbLabel = document.createElement('span');
         lbLabel.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);flex:0 0 auto;margin-right:10px;';
-        lbLabel.textContent = 'Account';
+        lbLabel.textContent = '账户';
         const lbRight = document.createElement('div');
         lbRight.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1;';
         lbInner.append(lbLabel, lbRight);
@@ -10975,18 +10975,18 @@ window.kappleGetQueueInfo = function () {
         const lbRenderConnected = () => {
             lbRight.innerHTML = '';
             lbRight.appendChild(statusVal(lb.username || 'connected', true));
-            const disc = makeBtn('Disconnect');
+            const disc = makeBtn('断开连接');
             disc.onclick = async () => { await window.kappleBridge?.lbDisconnect(); _lbConnected = false; openSettings(); };
             lbRight.appendChild(disc);
         };
         const lbRenderInput = () => {
             lbRight.innerHTML = '';
-            const lbTokenInput = makeInput('password', 'User token');
+            const lbTokenInput = makeInput('password', '用户令牌');
             lbTokenInput.style.cssText = FF +
                 'flex:1;background:transparent;border:none;outline:none;padding:4px 0;' +
                 'font-size:13px;color:rgba(255,255,255,0.85);';
             lbTokenInput.style.removeProperty('width');
-            const lbConnBtn = makeBtn('Connect');
+            const lbConnBtn = makeBtn('连接');
             lbConnBtn.onclick = async () => {
                 const tok = lbTokenInput.value.trim();
                 if (!tok) return;
@@ -10995,7 +10995,7 @@ window.kappleGetQueueInfo = function () {
                 await window.kappleBridge?.lbSetToken(tok);
                 const s = await window.kappleBridge?.lbStatus();
                 if (s?.connected) { _lbConnected = true; lb.username = s.username; lb.connected = true; lbRenderConnected(); }
-                else { lbConnBtn.textContent = 'Invalid'; lbConnBtn.disabled = false; }
+                else { lbConnBtn.textContent = '无效'; lbConnBtn.disabled = false; }
             };
             lbRight.append(lbTokenInput, lbConnBtn);
         };
@@ -11014,7 +11014,7 @@ window.kappleGetQueueInfo = function () {
     }
 
     async function _buildHistorySection() {
-        const { wrap, body: histBody } = makeSection('History');
+        const { wrap, body: histBody } = makeSection('历史记录');
         const histEnabledRaw = await window.kappleBridge?.storeRead('historyEnabled').catch(() => null);
         const histIsEnabled = histEnabledRaw === 'true' || histEnabledRaw === true;
         const histToggle = _kappleIOSToggle(histIsEnabled, async (v) => {
@@ -11022,10 +11022,10 @@ window.kappleGetQueueInfo = function () {
             await window.kappleBridge?.storeWrite('historyEnabled', String(v)).catch(() => {});
             _histInject();
         });
-        histBody.appendChild(makeRow('Show in Up Next panel', histToggle, 'Display recently played tracks above the queue', false));
+        histBody.appendChild(makeRow('在“接下来播放”面板中显示', histToggle, '在播放队列上方显示最近播放的曲目', false));
         const histClearRow = document.createElement('div');
         histClearRow.style.cssText = 'padding:10px 0;display:flex;gap:6px;';
-        const histClearBtn = makeBtn('Clear History');
+        const histClearBtn = makeBtn('清除历史记录');
         histClearBtn.onclick = () => { _histClear(); openSettings(); };
         histClearRow.appendChild(histClearBtn);
         histBody.appendChild(histClearRow);
@@ -11033,44 +11033,44 @@ window.kappleGetQueueInfo = function () {
     }
 
     async function _buildLibrarySection() {
-        const { wrap, body: libBody } = makeSection('Library');
+        const { wrap, body: libBody } = makeSection('曲库');
         const libStatus = await fetch(`${ENGINE}/api/v1/library/status`).then(r => r.json()).catch(() => ({}));
         const libSongs = libStatus.songs ?? 0;
         const libPl    = libStatus.playlists ?? 0;
         const libAt    = libStatus.syncedAt ? new Date(libStatus.syncedAt) : null;
         const libAtStr = libAt && libAt.getFullYear() > 2000
             ? libAt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-            : 'Never';
+            : '从未';
         const libStatEl = document.createElement('span');
         libStatEl.style.cssText = FF + 'color:rgba(255,255,255,0.45);font-size:11px;';
-        libStatEl.textContent = libSongs > 0 ? `${libSongs} songs · ${libPl} playlists · synced ${libAtStr}` : 'Not synced';
-        libBody.appendChild(makeRow('Local library cache', libStatEl, 'Syncs your songs and playlists for instant queue-building', false));
+        libStatEl.textContent = libSongs > 0 ? `${libSongs} 首歌曲 · ${libPl} 个歌单 · 同步于 ${libAtStr}` : '未同步';
+        libBody.appendChild(makeRow('本地曲库缓存', libStatEl, '同步你的歌曲和歌单，快速构建播放队列', false));
         const libSyncRow = document.createElement('div');
         libSyncRow.style.cssText = 'padding:10px 0;border-top:0.5px solid rgba(255,255,255,0.07);display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
-        const libSyncBtn = makeBtn('Sync Now');
+        const libSyncBtn = makeBtn('立即同步');
         const libSyncMsg = document.createElement('span');
         libSyncMsg.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);flex:1;';
         libSyncBtn.onclick = async () => {
             libSyncBtn.disabled = true;
-            libSyncBtn.textContent = 'Syncing…';
-            libSyncMsg.textContent = 'Fetching songs…';
+            libSyncBtn.textContent = '正在同步…';
+            libSyncMsg.textContent = '正在获取歌曲…';
             try {
                 const result = await window._syncLibraryViaJS((count, phase) => {
                     if (typeof phase === 'string' && phase.startsWith('tracks:')) {
-                        libSyncMsg.textContent = `Playlist tracks: ${phase.slice(7)}`;
+                        libSyncMsg.textContent = `歌单曲目：${phase.slice(7)}`;
                     } else if (phase === 'playlists') {
-                        libSyncMsg.textContent = `Songs done (${count}). Fetching playlists…`;
+                        libSyncMsg.textContent = `歌曲完成（${count}），正在获取歌单…`;
                     } else {
-                        libSyncMsg.textContent = `Songs: ${count}…`;
+                        libSyncMsg.textContent = `歌曲：${count}…`;
                     }
                 });
-                libSyncMsg.textContent = `Done — ${result.songs} songs, ${result.playlists} playlists`;
-                libStatEl.textContent = `${result.songs} songs · ${result.playlists} playlists · synced just now`;
-                libSyncBtn.textContent = 'Sync Now';
+                libSyncMsg.textContent = `完成 — ${result.songs} 首歌曲，${result.playlists} 个歌单`;
+                libStatEl.textContent = `${result.songs} 首歌曲 · ${result.playlists} 个歌单 · 刚刚同步`;
+                libSyncBtn.textContent = '立即同步';
                 libSyncBtn.disabled = false;
             } catch (e) {
-                libSyncMsg.textContent = 'Error: ' + (e.message || String(e));
-                libSyncBtn.textContent = 'Sync Now';
+                libSyncMsg.textContent = '错误：' + (e.message || String(e));
+                libSyncBtn.textContent = '立即同步';
                 libSyncBtn.disabled = false;
             }
         };
@@ -11080,56 +11080,56 @@ window.kappleGetQueueInfo = function () {
     }
 
     function _buildUpdatesSection() {
-        const { wrap, body } = makeSection('Updates');
+        const { wrap, body } = makeSection('更新');
         const ver = window.kappleBridge?.appVersion;
         const verEl = document.createElement('span');
         verEl.style.cssText = FF + 'font-size:12px;color:rgba(255,255,255,0.5);font-family:ui-monospace,monospace;';
-        verEl.textContent = ver ? `v${ver}` : 'Desktop Client';
-        body.appendChild(makeRow('Version', verEl, 'Kapple Music desktop client', false));
+        verEl.textContent = ver ? `v${ver}` : '桌面客户端';
+        body.appendChild(makeRow('版本', verEl, 'Kapple Music 桌面客户端', false));
 
         const row = document.createElement('div');
         row.style.cssText = 'padding:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
-        const btn = makeBtn('Check for Updates');
+        const btn = makeBtn('检查更新');
         const msg = document.createElement('span');
         msg.style.cssText = FF + 'font-size:11px;color:rgba(255,255,255,0.4);flex:1;';
 
         function renderStatus(st) {
             if (st?.ready) {
-                msg.textContent = `v${st.latestVersion || st.version} is downloaded and ready to apply.`;
-                btn.textContent = 'Restart to Apply';
+                msg.textContent = `v${st.latestVersion || st.version} 已下载完成，可以应用。`;
+                btn.textContent = '重启以应用';
                 btn.disabled = false;
                 btn.onclick = () => {
                     btn.disabled = true;
-                    btn.textContent = 'Restarting…';
+                    btn.textContent = '正在重启…';
                     window.kappleBridge?.updaterApply?.();
                 };
             } else if (st?.downloading || st?.status === 'downloading') {
-                msg.textContent = `Downloading v${st.latestVersion || st.version} in background (${st.percent || 0}%)…`;
-                btn.textContent = 'Downloading…';
+                msg.textContent = `正在后台下载 v${st.latestVersion || st.version}（${st.percent || 0}%）…`;
+                btn.textContent = '下载中…';
                 btn.disabled = true;
             } else if (st?.status === 'error') {
-                msg.textContent = `Update failed${st.error ? `: ${st.error}` : '.'}`;
-                btn.textContent = 'Retry';
+                msg.textContent = `更新失败${st.error ? `: ${st.error}` : '.'}`;
+                btn.textContent = '重试';
                 btn.disabled = false;
                 btn.onclick = () => {
                     btn.disabled = true;
-                    btn.textContent = 'Downloading…';
+                    btn.textContent = '下载中…';
                     window.kappleBridge?.updaterDownload?.().then(res => {
                         if (res) renderStatus(res);
                     }).catch(() => {});
                 };
             } else if (st?.isDev && st?.hasUpdate) {
-                msg.textContent = `New release v${st.latestVersion} available on GitHub.`;
-                btn.textContent = 'View Release';
+                msg.textContent = `新版本 v${st.latestVersion} 已在 GitHub 发布。`;
+                btn.textContent = '查看发布页';
                 btn.disabled = false;
                 btn.onclick = () => window.kappleBridge?.updaterApply?.();
             } else if (st?.hasUpdate) {
-                msg.textContent = `New release v${st.latestVersion} available.`;
-                btn.textContent = 'Update Now';
+                msg.textContent = `新版本 v${st.latestVersion} available.`;
+                btn.textContent = '立即更新';
                 btn.disabled = false;
                 btn.onclick = () => {
                     btn.disabled = true;
-                    btn.textContent = 'Downloading…';
+                    btn.textContent = '下载中…';
                     window.kappleBridge?.updaterDownload?.().then(res => {
                         if (res) renderStatus(res);
                     }).catch(() => {});
@@ -11153,33 +11153,33 @@ window.kappleGetQueueInfo = function () {
 
         btn.onclick = async () => {
             btn.disabled = true;
-            btn.textContent = 'Checking…';
-            msg.textContent = 'Checking GitHub releases…';
+            btn.textContent = '检查中…';
+            msg.textContent = '正在检查 GitHub 发布版本…';
             try {
                 const info = await window.kappleBridge?.updaterCheck?.(true);
                 if (info?.ready || info?.downloading || info?.status === 'downloading' || info?.hasUpdate) {
                     renderStatus(info);
                 } else if (info?.error) {
-                    msg.textContent = `Check failed: ${info.error}`;
-                    btn.textContent = 'Check for Updates';
+                    msg.textContent = `检查失败：${info.error}`;
+                    btn.textContent = '检查更新';
                     btn.disabled = false;
                 } else {
-                    msg.textContent = 'Kapple Music is up to date.';
-                    btn.textContent = 'Check for Updates';
+                    msg.textContent = 'Kapple Music 已是最新版本。';
+                    btn.textContent = '检查更新';
                     btn.disabled = false;
                 }
             } catch (err) {
-                msg.textContent = `Error: ${err.message || String(err)}`;
-                btn.textContent = 'Check for Updates';
+                msg.textContent = `错误：${err.message || String(err)}`;
+                btn.textContent = '检查更新';
                 btn.disabled = false;
             }
         };
 
         row.append(btn, msg);
         body.appendChild(row);
-        const logsBtn = makeBtn('Open Logs Folder');
+        const logsBtn = makeBtn('打开日志文件夹');
         logsBtn.onclick = () => { window.kappleBridge?.openLogsFolder?.().catch(() => {}); };
-        body.appendChild(makeRow('Debug Logs', logsBtn, '~/Kapple-Music-Logs/latest.log', false));
+        body.appendChild(makeRow('调试日志', logsBtn, '~/Kapple-Music-Logs/latest.log', false));
         return wrap;
     }
 
@@ -11228,11 +11228,11 @@ window.kappleGetQueueInfo = function () {
         const titleBar = document.createElement('div');
         titleBar.style.cssText = 'display:flex;align-items:center;gap:10px;padding:4px 0 4px;margin-top:-26px;';
         const title = document.createElement('h1');
-        title.textContent = 'Kapple Music Settings';
+        title.textContent = 'Kapple Music 设置';
         title.style.cssText = FF + 'font-size:17px;font-weight:700;letter-spacing:-0.3px;margin:0;color:rgba(255,255,255,0.95);';
         const savedBadge = document.createElement('span');
         savedBadge.style.cssText = FF + 'font-size:10px;color:#30d158;opacity:0;transition:opacity 0.3s;flex-shrink:0;';
-        savedBadge.textContent = '✓ Saved';
+        savedBadge.textContent = '✓ 已保存';
         let _savedTimer = null;
         titleBar.append(title, savedBadge);
         dlg.appendChild(titleBar);
@@ -11353,7 +11353,7 @@ window.kappleGetQueueInfo = function () {
         if (!cog) {
             cog = document.createElement('button');
             cog.id = 'kapple-settings-cog';
-            cog.title = 'Kapple Music Settings';
+            cog.title = 'Kapple Music 设置';
             cog.innerHTML = COG_SVG;
             _styleNavBtn(cog);
             cog.onclick = (e) => { e.stopPropagation(); openSettings(); };
@@ -11362,7 +11362,7 @@ window.kappleGetQueueInfo = function () {
         if (!dlBtn) {
             dlBtn = document.createElement('button');
             dlBtn.id = 'kapple-downloads-btn';
-            dlBtn.title = 'Downloads';
+            dlBtn.title = '下载';
             dlBtn.innerHTML = DOWNLOAD_SVG;
             _styleNavBtn(dlBtn);
             dlBtn.onclick = (e) => { e.stopPropagation(); window.__kappleToggleDownloads?.(); };
@@ -11371,8 +11371,8 @@ window.kappleGetQueueInfo = function () {
         if (!miniBtn) {
             miniBtn = document.createElement('button');
             miniBtn.id = 'kapple-miniplayer-btn';
-            miniBtn.title = 'Mini Player';
-            miniBtn.setAttribute('aria-label', 'Mini Player');
+            miniBtn.title = '迷你播放器';
+            miniBtn.setAttribute('aria-label', '迷你播放器');
             miniBtn.innerHTML = MINI_SVG;
             _styleNavBtn(miniBtn);
             miniBtn.onclick = (e) => { e.stopPropagation(); window.kappleBridge?.toggleMiniPlayer?.(); };
@@ -11509,7 +11509,7 @@ ${ALL_SVG} { opacity:0 !important; }
 
 /* rename "Copy Embed Code" → "Download" purely via CSS */
 ${EMBED_LI} .contextual-menu-item__option-text { font-size:0 !important; }
-${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; font-size:13px !important; }`;
+${EMBED_LI} .contextual-menu-item__option-text::before { content:'下载'; font-size:13px !important; }`;
         document.head.appendChild(s);
     })();
 
@@ -11943,7 +11943,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
         const titleGroup = document.createElement('div');
         titleGroup.style.cssText = 'display:flex;align-items:baseline;gap:8px;flex:1;min-width:0;';
         const title = document.createElement('span');
-        title.textContent = 'Downloads';
+        title.textContent = '下载';
         title.style.cssText = 'color:#fff;font-size:15px;font-weight:600;letter-spacing:-0.3px;';
         const countBadge = document.createElement('span');
         countBadge.id = 'kapple-dl-count';
@@ -11955,7 +11955,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
 
         const clearBtn = document.createElement('button');
         clearBtn.id = 'kapple-dl-cleardone';
-        clearBtn.textContent = 'Clear done';
+        clearBtn.textContent = '清除已完成';
         clearBtn.style.cssText = 'background:none;border:none;color:rgba(255,255,255,0.32);cursor:pointer;font-size:12px;padding:3px 7px;border-radius:5px;transition:color 0.15s,background 0.15s;display:none;';
         clearBtn.onmouseenter = () => { clearBtn.style.color = 'rgba(255,255,255,0.75)'; clearBtn.style.background = 'rgba(255,255,255,0.07)'; };
         clearBtn.onmouseleave = () => { clearBtn.style.color = 'rgba(255,255,255,0.32)'; clearBtn.style.background = 'none'; };
@@ -12012,7 +12012,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
             list.innerHTML = '';
             const empty = document.createElement('div');
             empty.style.cssText = 'padding:44px 20px;text-align:center;color:rgba(255,255,255,0.28);font-size:12.5px;letter-spacing:-0.1px;';
-            empty.textContent = 'No downloads yet';
+            empty.textContent = '暂无下载任务';
             list.appendChild(empty);
             if (countEl) { countEl.textContent = ''; countEl.style.display = 'none'; }
             if (clearEl) clearEl.style.display = 'none';
@@ -12063,14 +12063,14 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
     }
 
     const PHASE_LABEL = {
-        queued:      'Queued',
-        resolving:   'Resolving…',
-        downloading: 'Downloading',
-        tagging:     'Tagging…',
-        moving:      'Saving…',
-        done:        'Done',
-        failed:      'Failed',
-        cancelled:   'Cancelled',
+        queued:      '排队中',
+        resolving:   '解析中…',
+        downloading: '下载中',
+        tagging:     '写入标签…',
+        moving:      '保存中…',
+        done:        '已完成',
+        failed:      '失败',
+        cancelled:   '已取消',
     };
 
     function _fmtBytes(n) {
@@ -12224,14 +12224,14 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
                     // Cancel any pending auto-retry, then retry now
                     const entry = _failedAt.get(job.jobId);
                     if (entry) { clearTimeout(entry.timer); _failedAt.delete(job.jobId); }
-                    retryBtn.textContent = 'Retrying…';
+                    retryBtn.textContent = '正在重试…';
                     retryBtn.disabled = true;
                     if (countdownEl) countdownEl.textContent = '';
                     retryJob(job.jobId);
                 };
                 col.appendChild(retryBtn);
             }
-            if (retryBtn) retryBtn.textContent = retryBtn.disabled ? 'Retrying…' : 'Retry';
+            if (retryBtn) retryBtn.textContent = retryBtn.disabled ? '正在重试…' : '重试';
             // Countdown label for auto-retry
             const entry = _failedAt.get(job.jobId);
             if (entry && phase === 'failed') {
@@ -12243,7 +12243,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
                 }
                 if (countdownEl) {
                     const secs = Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
-                    countdownEl.textContent = secs > 0 ? `Auto-retry in ${secs}s` : 'Retrying…';
+                    countdownEl.textContent = secs > 0 ? `将在 ${secs} 秒后自动重试` : '正在重试…';
                 }
             } else {
                 countdownEl?.remove();
@@ -12335,7 +12335,7 @@ ${EMBED_LI} .contextual-menu-item__option-text::before { content:'Download'; fon
             const entry = _failedAt.get(jobId);
             if (!entry) { el.textContent = ''; return; }
             const secs = Math.max(0, Math.ceil((entry.deadline - Date.now()) / 1000));
-            el.textContent = secs > 0 ? `Auto-retry in ${secs}s` : 'Retrying…';
+            el.textContent = secs > 0 ? `将在 ${secs} 秒后自动重试` : '正在重试…';
         });
     }
 

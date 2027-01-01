@@ -2,13 +2,13 @@
 // bad certificate, proxy down). Without this the window stays a blank frame.
 
 const FRIENDLY = new Map([
-    [-106, 'You are offline'],
-    [-105, 'Apple Music could not be found. Check your connection or DNS'],
-    [-109, 'Apple Music is unreachable from this network'],
-    [-102, 'The connection was refused'],
-    [-118, 'The connection timed out'],
-    [-7,   'The connection timed out'],
-    [-130, 'The proxy server could not be reached'],
+    [-106, '当前处于离线状态'],
+    [-105, '无法找到 Apple Music，请检查网络连接或 DNS'],
+    [-109, '当前网络无法访问 Apple Music'],
+    [-102, '连接被拒绝'],
+    [-118, '连接超时'],
+    [-7,   '连接超时'],
+    [-130, '无法连接到代理服务器'],
 ]);
 
 // Main-frame failures only: sub-resource failures are normal on a flaky network, and -3 is an
@@ -21,7 +21,7 @@ export function shouldShowOffline({ errorCode, isMainFrame, validatedURL = '' })
 
 export function offlineHash(errorCode, description = '') {
     const text = FRIENDLY.get(errorCode)
-        ?? (errorCode <= -200 && errorCode > -300 ? 'A secure connection to Apple Music could not be made' : 'Apple Music could not be loaded');
+        ?? (errorCode <= -200 && errorCode > -300 ? '无法与 Apple Music 建立安全连接' : '无法加载 Apple Music');
     const detail = `${description || 'error'} (${errorCode})`;
     return `m=${encodeURIComponent(text)}&d=${encodeURIComponent(detail)}`;
 }

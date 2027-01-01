@@ -650,21 +650,21 @@ function _findInNavStack(stack, cursor, href) {
     const sidebarBtn = document.createElement('button');
     sidebarBtn.className = 'kapple-nav-btn';
     sidebarBtn.innerHTML = SIDEBAR_SVG;
-    sidebarBtn.title = 'Hide Sidebar (Ctrl+S)';
-    sidebarBtn.setAttribute('aria-label', 'Hide Sidebar');
+    sidebarBtn.title = '隐藏侧边栏（Ctrl+S）';
+    sidebarBtn.setAttribute('aria-label', '隐藏侧边栏');
 
     const back = document.createElement('button');
     back.className = 'kapple-nav-btn';
     back.innerHTML = chevronLeft;
-    back.title = 'Back';
-    back.setAttribute('aria-label', 'Go back');
+    back.title = '后退';
+    back.setAttribute('aria-label', '后退');
     back.disabled = true;
 
     const fwd = document.createElement('button');
     fwd.className = 'kapple-nav-btn';
     fwd.innerHTML = chevronRight;
-    fwd.title = 'Forward';
-    fwd.setAttribute('aria-label', 'Go forward');
+    fwd.title = '前进';
+    fwd.setAttribute('aria-label', '前进');
     fwd.disabled = true;
 
     // Floating navigation row for when the sidebar is collapsed
@@ -675,21 +675,21 @@ function _findInNavStack(stack, cursor, href) {
     const floatingSidebarBtn = document.createElement('button');
     floatingSidebarBtn.className = 'kapple-nav-btn';
     floatingSidebarBtn.innerHTML = SIDEBAR_SVG;
-    floatingSidebarBtn.title = 'Show Sidebar (Ctrl+S)';
-    floatingSidebarBtn.setAttribute('aria-label', 'Show Sidebar');
+    floatingSidebarBtn.title = '显示侧边栏（Ctrl+S）';
+    floatingSidebarBtn.setAttribute('aria-label', '显示侧边栏');
 
     const floatingBack = document.createElement('button');
     floatingBack.className = 'kapple-nav-btn';
     floatingBack.innerHTML = chevronLeft;
-    floatingBack.title = 'Back';
-    floatingBack.setAttribute('aria-label', 'Go back');
+    floatingBack.title = '后退';
+    floatingBack.setAttribute('aria-label', '后退');
     floatingBack.disabled = true;
 
     const floatingFwd = document.createElement('button');
     floatingFwd.className = 'kapple-nav-btn';
     floatingFwd.innerHTML = chevronRight;
-    floatingFwd.title = 'Forward';
-    floatingFwd.setAttribute('aria-label', 'Go forward');
+    floatingFwd.title = '前进';
+    floatingFwd.setAttribute('aria-label', '前进');
     floatingFwd.disabled = true;
 
     floatingNav.append(floatingSidebarBtn, floatingBack, floatingFwd);
@@ -697,8 +697,8 @@ function _findInNavStack(stack, cursor, href) {
     const floatingMiniBtn = document.createElement('button');
     floatingMiniBtn.className = 'kapple-nav-btn';
     floatingMiniBtn.innerHTML = MINI_SVG;
-    floatingMiniBtn.title = 'Mini Player (Ctrl+M)';
-    floatingMiniBtn.setAttribute('aria-label', 'Mini Player');
+    floatingMiniBtn.title = '迷你播放器（Ctrl+M）';
+    floatingMiniBtn.setAttribute('aria-label', '迷你播放器');
     floatingMiniBtn.onclick = (e) => {
         e.stopPropagation();
         window.kappleBridge?.toggleMiniPlayer?.();
@@ -747,7 +747,7 @@ function _findInNavStack(stack, cursor, href) {
             : !document.body.classList.contains('kapple-sidebar-collapsed');
         document.body.classList.toggle('kapple-sidebar-collapsed', collapsed);
         _syncSidebarDOM(collapsed);
-        const title = collapsed ? 'Show Sidebar (Ctrl+S)' : 'Hide Sidebar (Ctrl+S)';
+        const title = collapsed ? '显示侧边栏（Ctrl+S）' : '隐藏侧边栏（Ctrl+S）';
         sidebarBtn.title = title;
         sidebarBtn.setAttribute('aria-label', title);
         floatingSidebarBtn.title = title;
